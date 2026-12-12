@@ -6,8 +6,8 @@ import {
   PROJECT_TYPES,
   TONES,
   TAX_PRESETS,
-  STAGE_COLORS,
   PRESETS,
+  getStageColor,
   formatMoney,
   formatDateRu,
   addDays,
@@ -428,12 +428,12 @@ export default function OfferCraftApp() {
 
   const isClientView = viewMode === "client";
 
-  // Данные для интерактивной шкалы структуры бюджета
+  // Данные для интерактивной шкалы структуры бюджета (уникальный цвет на каждый этап)
   const activeStagesWithColor = proposal
     ? proposal.stages
         .map((s, idx) => ({
           ...s,
-          color: STAGE_COLORS[idx % STAGE_COLORS.length],
+          color: getStageColor(idx),
         }))
         .filter((s) => s.included !== false && Number(s.price) > 0)
     : [];
@@ -511,162 +511,167 @@ export default function OfferCraftApp() {
               )}
             </div>
 
-            {!briefCollapsed && (
-              <div className="brief-body reveal-up">
-                <div className="presets-row" role="group" aria-label="Готовые примеры задач">
-                  {PRESETS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className="preset-chip"
-                      onClick={() => applyPreset(p)}
-                    >
-                      <IconBolt size={13} />
-                      <span>{p.label}</span>
-                    </button>
-                  ))}
+            <div
+              className={`brief-collapse ${briefCollapsed ? "collapsed" : "expanded"}`}
+              inert={briefCollapsed || undefined}
+            >
+              <div className="brief-collapse-inner">
+                <div className="brief-body">
+                  <div className="presets-row" role="group" aria-label="Готовые примеры задач">
+                    {PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="preset-chip"
+                        onClick={() => applyPreset(p)}
+                      >
+                        <IconBolt size={13} />
+                        <span>{p.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <form className="form-stack" onSubmit={handleGenerate} noValidate>
+                    <div className="field">
+                      <div className="field-label-row">
+                        <label htmlFor="task-input">Описание задачи</label>
+                        <span className="char-counter mono">{task.length} / 4000</span>
+                      </div>
+                      <textarea
+                        ref={taskInputRef}
+                        id="task-input"
+                        name="task"
+                        className="textarea"
+                        placeholder="Опишите задачу клиента: разделы, функционал, интеграции, желаемые сроки…"
+                        value={task}
+                        onChange={(e) => setTask(e.target.value)}
+                        maxLength={4000}
+                      />
+                    </div>
+
+                    <div className="brief-params-grid">
+                      <div className="field">
+                        <label htmlFor="client-input">Заказчик / компания</label>
+                        <input
+                          id="client-input"
+                          name="clientName"
+                          type="text"
+                          autoComplete="off"
+                          className="input"
+                          placeholder="Например: Бюро Forma…"
+                          value={clientName}
+                          onChange={(e) => setClientName(e.target.value)}
+                          maxLength={80}
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="type-select">Тип проекта</label>
+                        <select
+                          id="type-select"
+                          name="projectType"
+                          className="select"
+                          value={projectType}
+                          onChange={(e) => setProjectType(e.target.value)}
+                        >
+                          {PROJECT_TYPES.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="tone-select">Тон подачи</label>
+                        <select
+                          id="tone-select"
+                          name="tone"
+                          className="select"
+                          value={tone}
+                          onChange={(e) => setTone(e.target.value)}
+                        >
+                          {TONES.map((t) => (
+                            <option key={t.value} value={t.value}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="currency-select">Валюта сметы</label>
+                        <select
+                          id="currency-select"
+                          name="currency"
+                          className="select"
+                          value={currency}
+                          onChange={(e) => handleCurrencyChange(e.target.value)}
+                        >
+                          {CURRENCIES.map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="rate-input">Ставка в час</label>
+                        <input
+                          id="rate-input"
+                          name="hourlyRate"
+                          type="number"
+                          inputMode="numeric"
+                          min="1"
+                          max="1000000"
+                          className="input mono"
+                          value={hourlyRate}
+                          onChange={(e) => setHourlyRate(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="sender-input">Исполнитель / бренд</label>
+                        <input
+                          id="sender-input"
+                          name="senderName"
+                          type="text"
+                          autoComplete="off"
+                          className="input"
+                          placeholder="Например: Евгений · Web Studio…"
+                          value={senderName}
+                          onChange={(e) => handleSenderChange(e.target.value)}
+                          maxLength={80}
+                        />
+                      </div>
+                    </div>
+
+                    {error && (
+                      <div className="alert-error" role="alert" aria-live="polite">
+                        {error}
+                      </div>
+                    )}
+
+                    <div className="brief-submit-row">
+                      <button type="submit" className="btn-primary" disabled={loading}>
+                        {loading ? (
+                          <>
+                            <span className="spinner" aria-hidden="true" />
+                            <span>Собираем смету…</span>
+                          </>
+                        ) : (
+                          <>
+                            <IconSpark size={16} />
+                            <span>Собрать КП и смету</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
                 </div>
-
-                <form className="form-stack" onSubmit={handleGenerate} noValidate>
-                  <div className="field">
-                    <div className="field-label-row">
-                      <label htmlFor="task-input">Описание задачи</label>
-                      <span className="char-counter mono">{task.length} / 4000</span>
-                    </div>
-                    <textarea
-                      ref={taskInputRef}
-                      id="task-input"
-                      name="task"
-                      className="textarea"
-                      placeholder="Опишите задачу клиента: разделы, функционал, интеграции, желаемые сроки…"
-                      value={task}
-                      onChange={(e) => setTask(e.target.value)}
-                      maxLength={4000}
-                    />
-                  </div>
-
-                  <div className="brief-params-grid">
-                    <div className="field">
-                      <label htmlFor="client-input">Заказчик / компания</label>
-                      <input
-                        id="client-input"
-                        name="clientName"
-                        type="text"
-                        autoComplete="off"
-                        className="input"
-                        placeholder="Например: Бюро Forma…"
-                        value={clientName}
-                        onChange={(e) => setClientName(e.target.value)}
-                        maxLength={80}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="type-select">Тип проекта</label>
-                      <select
-                        id="type-select"
-                        name="projectType"
-                        className="select"
-                        value={projectType}
-                        onChange={(e) => setProjectType(e.target.value)}
-                      >
-                        {PROJECT_TYPES.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="tone-select">Тон подачи</label>
-                      <select
-                        id="tone-select"
-                        name="tone"
-                        className="select"
-                        value={tone}
-                        onChange={(e) => setTone(e.target.value)}
-                      >
-                        {TONES.map((t) => (
-                          <option key={t.value} value={t.value}>
-                            {t.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="currency-select">Валюта сметы</label>
-                      <select
-                        id="currency-select"
-                        name="currency"
-                        className="select"
-                        value={currency}
-                        onChange={(e) => handleCurrencyChange(e.target.value)}
-                      >
-                        {CURRENCIES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="rate-input">Ставка в час</label>
-                      <input
-                        id="rate-input"
-                        name="hourlyRate"
-                        type="number"
-                        inputMode="numeric"
-                        min="1"
-                        max="1000000"
-                        className="input mono"
-                        value={hourlyRate}
-                        onChange={(e) => setHourlyRate(e.target.value)}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="sender-input">Исполнитель / бренд</label>
-                      <input
-                        id="sender-input"
-                        name="senderName"
-                        type="text"
-                        autoComplete="off"
-                        className="input"
-                        placeholder="Например: Евгений · Web Studio…"
-                        value={senderName}
-                        onChange={(e) => handleSenderChange(e.target.value)}
-                        maxLength={80}
-                      />
-                    </div>
-                  </div>
-
-                  {error && (
-                    <div className="alert-error" role="alert" aria-live="polite">
-                      {error}
-                    </div>
-                  )}
-
-                  <div className="brief-submit-row">
-                    <button type="submit" className="btn-primary" disabled={loading}>
-                      {loading ? (
-                        <>
-                          <span className="spinner" aria-hidden="true" />
-                          <span>Собираем смету…</span>
-                        </>
-                      ) : (
-                        <>
-                          <IconSpark size={16} />
-                          <span>Собрать КП и смету</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
               </div>
-            )}
+            </div>
           </section>
         )}
 
@@ -754,39 +759,46 @@ export default function OfferCraftApp() {
             </div>
 
             <article className={`doc-sheet ${isClientView ? "client-mode" : ""}`}>
-              {/* Верхняя шапка документа */}
+              {/* Редакционная шапка документа (Swiss Contract Grid) */}
               <header className="doc-header">
-                <div className="doc-header-main">
+                <div className="doc-passport-row">
                   <div className="doc-eyebrow">
                     <span>Коммерческое предложение</span>
-                    <span className="doc-number mono">{proposal.proposalNumber}</span>
+                    <span className="doc-number mono">№&nbsp;{proposal.proposalNumber}</span>
                   </div>
+                  <div className="doc-dates mono">
+                    <span>Дата: {proposal.createdDate}</span>
+                    <span className="doc-dates-sep" aria-hidden="true">/</span>
+                    <span>Действует до: {proposal.validUntil}</span>
+                  </div>
+                </div>
 
-                  {isClientView ? (
-                    <h2 className="doc-title-static">{proposal.title}</h2>
-                  ) : (
-                    <AutoTextarea
-                      className="doc-title-input"
-                      value={proposal.title}
-                      onChange={(e) =>
-                        updateActiveProposal((prev) => ({ ...prev, title: e.target.value }))
-                      }
-                      aria-label="Заголовок коммерческого предложения"
-                    />
-                  )}
+                {isClientView ? (
+                  <h2 className="doc-title-static">{proposal.title}</h2>
+                ) : (
+                  <AutoTextarea
+                    className="doc-title-input"
+                    value={proposal.title}
+                    onChange={(e) =>
+                      updateActiveProposal((prev) => ({ ...prev, title: e.target.value }))
+                    }
+                    aria-label="Заголовок коммерческого предложения"
+                  />
+                )}
 
-                  {/* Блок Заказчик / Исполнитель */}
-                  <div className="parties-row">
+                {/* Паспортная сетка сторон Заказчик / Исполнитель */}
+                {(!isClientView || proposal.clientName || proposal.senderName) && (
+                  <div className="parties-grid">
                     {(!isClientView || proposal.clientName) && (
-                      <div className="party-item">
-                        <span className="party-label">Заказчик:</span>
+                      <div className="party-cell">
+                        <span className="party-label">Заказчик</span>
                         {isClientView ? (
-                          <strong>{proposal.clientName}</strong>
+                          <strong className="party-static">{proposal.clientName}</strong>
                         ) : (
                           <input
                             type="text"
                             className="party-input"
-                            placeholder="Указать клиента…"
+                            placeholder="Указать компанию или имя…"
                             value={proposal.clientName || ""}
                             onChange={(e) =>
                               updateActiveProposal((prev) => ({
@@ -801,15 +813,15 @@ export default function OfferCraftApp() {
                     )}
 
                     {(!isClientView || proposal.senderName) && (
-                      <div className="party-item">
-                        <span className="party-label">Исполнитель:</span>
+                      <div className="party-cell">
+                        <span className="party-label">Исполнитель</span>
                         {isClientView ? (
-                          <strong>{proposal.senderName}</strong>
+                          <strong className="party-static">{proposal.senderName}</strong>
                         ) : (
                           <input
                             type="text"
                             className="party-input"
-                            placeholder="Указать исполнителя…"
+                            placeholder="Указать студию или автора…"
                             value={proposal.senderName || ""}
                             onChange={(e) => {
                               const val = e.target.value;
@@ -822,28 +834,19 @@ export default function OfferCraftApp() {
                       </div>
                     )}
                   </div>
-                </div>
-
-                <div className="doc-meta-box">
-                  <div>
-                    Дата: <strong className="mono">{proposal.createdDate}</strong>
-                  </div>
-                  <div>
-                    Действует до: <strong className="mono">{proposal.validUntil}</strong>
-                  </div>
-                </div>
+                )}
               </header>
 
-              {/* Итоговые KPI с плавным Count-up */}
-              <div className="kpi-grid">
-                <div className="kpi-card primary">
-                  <div className="kpi-label">Итоговая стоимость</div>
+              {/* Открытая архитектурная линейка цифр (без шаблонных карточек) */}
+              <div className="kpi-strip">
+                <div className="kpi-cell lead">
+                  <div className="kpi-label">Итоговый бюджет проекта</div>
                   <div className="kpi-value accent mono">
                     {formatMoney(animatedPrice, proposal.currency)}
                   </div>
                   {totals.optionalCount > 0 && (
                     <div className="kpi-sub">
-                      + опции на{" "}
+                      доступно опций ещё на{" "}
                       <span className="mono">
                         {formatMoney(totals.optionalPrice, proposal.currency)}
                       </span>
@@ -851,21 +854,21 @@ export default function OfferCraftApp() {
                   )}
                 </div>
 
-                <div className="kpi-card">
-                  <div className="kpi-label">Объём работ</div>
+                <div className="kpi-cell">
+                  <div className="kpi-label">Трудозатраты</div>
                   <div className="kpi-value mono">{Math.round(animatedHours * 10) / 10}&nbsp;ч</div>
                   <div className="kpi-sub">
-                    ставка{" "}
+                    базовая ставка{" "}
                     <span className="mono">
                       {formatMoney(proposal.hourlyRate, proposal.currency)}/ч
                     </span>
                   </div>
                 </div>
 
-                <div className="kpi-card">
-                  <div className="kpi-label">Ориентировочный срок</div>
+                <div className="kpi-cell">
+                  <div className="kpi-label">Срок реализации</div>
                   <div className="kpi-value mono">~{Math.round(animatedDays)}&nbsp;раб.&nbsp;дн.</div>
-                  <div className="kpi-sub">при темпе 6 прод. часов в день</div>
+                  <div className="kpi-sub">темп 6 продуктовых часов в день</div>
                 </div>
               </div>
 
@@ -977,7 +980,7 @@ export default function OfferCraftApp() {
                   <div className="stages-body">
                     {proposal.stages.map((stage, idx) => {
                       const included = stage.included !== false;
-                      const stageColor = STAGE_COLORS[idx % STAGE_COLORS.length];
+                      const stageColor = getStageColor(idx);
                       const isRowHovered = hoveredStageId === stage.id;
 
                       return (
@@ -1130,8 +1133,10 @@ export default function OfferCraftApp() {
                         </div>
 
                         <div className="adj-group">
-                          <span className="adj-label">Налог:</span>
-                          <div className="tax-pills" role="group" aria-label="Ставка налога">
+                          <label htmlFor="tax-custom-input" className="adj-label">
+                            Налог, %:
+                          </label>
+                          <div className="tax-pills" role="group" aria-label="Ставка налога РФ">
                             {TAX_PRESETS.map((tp) => (
                               <button
                                 key={tp.value}
@@ -1150,6 +1155,25 @@ export default function OfferCraftApp() {
                               </button>
                             ))}
                           </div>
+                          <input
+                            id="tax-custom-input"
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            max="100"
+                            className="adj-input mono"
+                            aria-label="Своя ставка налога в процентах"
+                            value={proposal.taxPercent || 0}
+                            onChange={(e) =>
+                              updateActiveProposal((prev) => ({
+                                ...prev,
+                                taxPercent: Math.min(
+                                  100,
+                                  Math.max(0, Number(e.target.value) || 0)
+                                ),
+                              }))
+                            }
+                          />
                         </div>
                       </div>
                     )}

@@ -21,19 +21,22 @@ export const TONES = [
 
 export const TAX_PRESETS = [
   { value: 0, label: "Без налога (0%)" },
+  { value: 5, label: "УСН НДС (+5%)" },
   { value: 6, label: "ИП / СМЗ (+6%)" },
-  { value: 20, label: "НДС (+20%)" },
+  { value: 22, label: "НДС РФ (+22%)" },
 ];
 
-export const STAGE_COLORS = [
-  "#0B7A6E",
-  "#2563EB",
-  "#D97706",
-  "#7C3AED",
-  "#059669",
-  "#DB2777",
-  "#475569",
-];
+/**
+ * Генератор уникальных гармоничных цветов по золотому углу (137.508°) —
+ * цвета не повторяются даже при десятках добавленных этапов.
+ */
+export function getStageColor(index = 0) {
+  const idx = Math.max(0, Number(index) || 0);
+  const hue = Math.round(((218 + idx * 137.508) % 360) * 10) / 10;
+  const sat = 62 + (idx % 3) * 5;
+  const light = 44 + (idx % 2) * 8;
+  return `hsl(${hue} ${sat}% ${light}%)`;
+}
 
 export const PRESETS = [
   {
