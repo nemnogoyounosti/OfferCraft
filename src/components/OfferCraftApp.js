@@ -63,6 +63,8 @@ export default function OfferCraftApp() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [proposal, setProposal] = useState(null);
+  const [briefCollapsed, setBriefCollapsed] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   // История, тема, уведомления
   const [history, setHistory] = useState([]);
@@ -86,6 +88,7 @@ export default function OfferCraftApp() {
           setHistory(parsed);
           if (parsed.length > 0) {
             setProposal(parsed[0]);
+            setBriefCollapsed(true);
           }
         }
       }
@@ -141,6 +144,7 @@ export default function OfferCraftApp() {
     setCurrency(preset.currency);
     setHourlyRate(preset.hourlyRate);
     setTone(preset.tone);
+    setBriefCollapsed(false);
     setError("");
     showToast(`Загружен пример: ${preset.label}`);
   };
@@ -198,6 +202,7 @@ export default function OfferCraftApp() {
       };
 
       setProposal(newProposal);
+      setBriefCollapsed(true);
       persistHistory([newProposal, ...history]);
       showToast("Коммерческое предложение готово!");
     } catch {
@@ -259,12 +264,15 @@ export default function OfferCraftApp() {
     persistHistory(next);
     if (proposal?.id === id) {
       setProposal(next[0] || null);
+      if (next.length === 0) setBriefCollapsed(false);
     }
   };
 
   const handleClearHistory = () => {
     persistHistory([]);
     setProposal(null);
+    setBriefCollapsed(false);
+    setHistoryOpen(false);
     showToast("История очищена");
   };
 
@@ -319,6 +327,14 @@ export default function OfferCraftApp() {
           </div>
 
           <div className="header-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setHistoryOpen(true)}
+              aria-label="Открыть историю КП"
+            >
+              🗂️ История ({history.length})
+            </button>
             <button type="button" className="icon-btn" onClick={toggleTheme} aria-label="Сменить тему">
               {theme === "light" ? "🌙 Тёмная" : "☀️ Светлая"}
             </button>
@@ -326,144 +342,465 @@ export default function OfferCraftApp() {
         </div>
       </header>
 
-      <main className="workspace">
-        {/* Левая панель: Форма и история */}
-        <aside className="sidebar">
-          <section className="card">
-            <h2 className="card-title">
-              <span>1. Задача клиента</span>
-            </h2>
+      <main className="studio-flow">
+        {/* Блок 1: Компактный бриф-бар */}
+        <section className="card brief-card no-print">
+          <div className="brief-head">
+            <div>
+              <h2 className="card-title" style={{ marginBottom: 2 }}>
+                {briefCollapsed && proposal ? "Бриф проекта" : "Опишите задачу клиента"}
+              </h2>
+              {briefCollapsed && proposal && (
+                <p className="empty-muted">
+                  Нажмите «Новый расчёт», чтобы изменить задачу или выбрать другой пример
+                </p>
+              )}
+            </div>
+            {proposal && (
+              <button
+                type="button"
+                className="btn-secondary btn-left"
+                onClick={() => setBriefCollapsed((v) => !v)}
+              >
+                {briefCollapsed ? "✏️ Новый расчёт" : "▲ Свернуть бриф"}
+              </button>
+            )}
+          </div>
 
-            <div className="presets-row">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="preset-chip"
-                  onClick={() => applyPreset(p)}
-                >
-                  ⚡ {p.label}
+          {!briefCollapsed && (
+            <div className="brief-body reveal-up">
+              <div className="presets-row">
+                {PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="preset-chip"
+                    onClick={() => applyPreset(p)}
+                  >
+                    ⚡ {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <form className="form-stack" onSubmit={handleGenerate}>
+                <div className="field">
+                  <div className="field-label-row">
+                    <label htmlFor="task-input">Описание проекта</label>
+                    <span className="char-counter">{task.length} / 4000</span>
+                  </div>
+                  <textarea
+                    id="task-input"
+                    className="textarea"
+                    placeholder="Опишите, что нужно клиенту: страницы, функции, интеграции, сроки..."
+                    value={task}
+                    onChange={(e) => setTask(e.target.value)}
+                    maxLength={4000}
+                  />
+                </div>
+
+                <div className="brief-params-grid">
+                  <div className="field">
+                    <label htmlFor="type-select">Тип проекта</label>
+                    <select
+                      id="type-select"
+                      className="select"
+                      value={projectType}
+                      onChange={(e) => setProjectType(e.target.value)}
+                    >
+                      {PROJECT_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="currency-select">Валюта</label>
+                    <select
+                      id="currency-select"
+                      className="select"
+                      value={currency}
+                      onChange={(e) => handleCurrencyChange(e.target.value)}
+                    >
+                      {CURRENCIES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="rate-input">Ставка / час</label>
+                    <input
+                      id="rate-input"
+                      type="number"
+                      min="1"
+                      max="1000000"
+                      className="input"
+                      value={hourlyRate}
+                      onChange={(e) => setHourlyRate(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="tone-select">Тон КП</label>
+                    <select
+                      id="tone-select"
+                      className="select"
+                      value={tone}
+                      onChange={(e) => setTone(e.target.value)}
+                    >
+                      {TONES.map((t) => (
+                        <option key={t.value} value={t.value}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor="sender-input">Исполнитель / бренд</label>
+                    <input
+                      id="sender-input"
+                      type="text"
+                      className="input"
+                      placeholder="Например: Евгений · Web"
+                      value={senderName}
+                      onChange={(e) => handleSenderChange(e.target.value)}
+                      maxLength={80}
+                    />
+                  </div>
+                </div>
+
+                {error && <div className="alert-error">{error}</div>}
+
+                <div className="brief-submit-row">
+                  <button type="submit" className="btn-primary" disabled={loading}>
+                    {loading ? (
+                      <>
+                        <span className="spinner" />
+                        Собираем смету...
+                      </>
+                    ) : (
+                      <>✨ Сгенерировать КП и смету</>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </section>
+
+        {/* Блок 2: Живой скелетон во время генерации */}
+        {loading && (
+          <section className="doc-sheet skeleton-sheet reveal-up" aria-busy="true">
+            <div className="skeleton-line w-40" />
+            <div className="skeleton-line w-75 h-lg" />
+            <div className="kpi-grid" style={{ marginTop: 24 }}>
+              <div className="skeleton-box" />
+              <div className="skeleton-box" />
+              <div className="skeleton-box" />
+            </div>
+            <div className="skeleton-line w-100 h-md" />
+            <div className="skeleton-line w-85 h-md" />
+            <div className="skeleton-line w-60 h-md" />
+          </section>
+        )}
+
+        {/* Блок 3: Пустое состояние или готовый документ КП */}
+        {!loading && !proposal && (
+          <section className="empty-state reveal-up">
+            <div className="empty-icon">📄</div>
+            <h2>Готовое КП за 10 секунд</h2>
+            <p>
+              Выберите один из готовых примеров выше или опишите задачу клиента. Приложение разложит
+              проект на этапы, посчитает часы и стоимость, а вы сможете отредактировать любую цифру
+              и скачать аккуратный PDF.
+            </p>
+            <div className="steps-mini">
+              <span className="step-pill">1. Бриф или пример в 1 клик</span>
+              <span className="step-pill">2. Редактируемая смета</span>
+              <span className="step-pill">3. Экспорт в PDF / Markdown</span>
+            </div>
+          </section>
+        )}
+
+        {!loading && proposal && (
+          <section className="preview-panel reveal-up">
+            <div className="doc-toolbar no-print">
+              <div className="doc-toolbar-group">
+                <span className="empty-muted">
+                  Любое поле и цифру в документе можно редактировать кликом
+                </span>
+              </div>
+              <div className="doc-toolbar-group">
+                <button type="button" className="btn-secondary btn-left" onClick={handleCopyMarkdown}>
+                  📋 Копировать текст
                 </button>
-              ))}
+                <button type="button" className="btn-accent-sm btn-left" onClick={handleExportPdf}>
+                  🖨️ Скачать PDF
+                </button>
+              </div>
             </div>
 
-            <form className="form-stack" onSubmit={handleGenerate}>
-              <div className="field">
-                <div className="field-label-row">
-                  <label htmlFor="task-input">Описание проекта</label>
-                  <span className="char-counter">{task.length} / 4000</span>
+            <article className="doc-sheet">
+              <header className="doc-header">
+                <div className="doc-header-main">
+                  <div className="doc-kicker">
+                    Коммерческое предложение · {proposal.proposalNumber}
+                  </div>
+                  <AutoTextarea
+                    className="doc-title-input"
+                    value={proposal.title}
+                    onChange={(e) =>
+                      updateActiveProposal((prev) => ({ ...prev, title: e.target.value }))
+                    }
+                    aria-label="Заголовок коммерческого предложения"
+                  />
                 </div>
-                <textarea
-                  id="task-input"
-                  className="textarea"
-                  placeholder="Опишите, что нужно клиенту: страницы, функции, интеграции, сроки..."
-                  value={task}
-                  onChange={(e) => setTask(e.target.value)}
-                  maxLength={4000}
+                <div className="doc-meta-box">
+                  <div>
+                    Дата: <strong>{proposal.createdDate}</strong>
+                  </div>
+                  <div>
+                    Действует до: <strong>{proposal.validUntil}</strong>
+                  </div>
+                  {proposal.senderName && (
+                    <div>
+                      Исполнитель: <strong>{proposal.senderName}</strong>
+                    </div>
+                  )}
+                </div>
+              </header>
+
+              {/* Итоговые показатели */}
+              <div className="kpi-grid">
+                <div className="kpi-card">
+                  <div className="kpi-label">Итоговая стоимость</div>
+                  <div className="kpi-value accent">
+                    {formatMoney(totals.totalPrice, proposal.currency)}
+                  </div>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-label">Трудозатраты</div>
+                  <div className="kpi-value">{totals.totalHours} ч</div>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-label">Ориентировочный срок</div>
+                  <div className="kpi-value">~{totals.workingDays} раб. дн.</div>
+                </div>
+              </div>
+
+              {/* Суть решения */}
+              <div className="doc-section">
+                <div className="doc-section-head">
+                  <h3>Понимание задачи и решение</h3>
+                </div>
+                <AutoTextarea
+                  className="editable-textarea"
+                  value={proposal.summary}
+                  onChange={(e) =>
+                    updateActiveProposal((prev) => ({ ...prev, summary: e.target.value }))
+                  }
                 />
               </div>
 
-              <div className="field">
-                <label htmlFor="type-select">Тип проекта</label>
-                <select
-                  id="type-select"
-                  className="select"
-                  value={projectType}
-                  onChange={(e) => setProjectType(e.target.value)}
-                >
-                  {PROJECT_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="currency-select">Валюта</label>
-                  <select
-                    id="currency-select"
-                    className="select"
-                    value={currency}
-                    onChange={(e) => handleCurrencyChange(e.target.value)}
+              {/* Интерактивная таблица сметы */}
+              <div className="doc-section">
+                <div className="doc-section-head">
+                  <h3>Этапы работ и смета</h3>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-left no-print"
+                    onClick={handleAddStage}
                   >
-                    {CURRENCIES.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
+                    + Добавить этап
+                  </button>
                 </div>
 
-                <div className="field">
-                  <label htmlFor="rate-input">Ставка / час</label>
-                  <input
-                    id="rate-input"
-                    type="number"
-                    min="1"
-                    max="1000000"
-                    className="input"
-                    value={hourlyRate}
-                    onChange={(e) => setHourlyRate(e.target.value)}
-                  />
+                <div className="table-wrap">
+                  <table className="stages-table">
+                    <thead>
+                      <tr>
+                        <th className="col-num">#</th>
+                        <th>Этап и результат</th>
+                        <th className="col-hours align-right">Часы</th>
+                        <th className="col-price align-right">Стоимость</th>
+                        <th className="col-del no-print" aria-label="Удалить" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {proposal.stages.map((stage, idx) => (
+                        <tr key={stage.id} className="stage-row">
+                          <td className="col-num">{idx + 1}</td>
+                          <td>
+                            <AutoTextarea
+                              className="cell-input bold"
+                              value={stage.title}
+                              onChange={(e) =>
+                                handleStageChange(stage.id, "title", e.target.value)
+                              }
+                            />
+                            <AutoTextarea
+                              className="cell-input muted"
+                              value={stage.description}
+                              onChange={(e) =>
+                                handleStageChange(stage.id, "description", e.target.value)
+                              }
+                            />
+                          </td>
+                          <td className="col-hours">
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              className="cell-input num"
+                              value={stage.hours}
+                              onChange={(e) =>
+                                handleStageChange(stage.id, "hours", e.target.value)
+                              }
+                            />
+                          </td>
+                          <td className="col-price">
+                            <input
+                              type="number"
+                              min="0"
+                              step="100"
+                              className="cell-input num"
+                              value={stage.price}
+                              onChange={(e) =>
+                                handleStageChange(stage.id, "price", e.target.value)
+                              }
+                            />
+                          </td>
+                          <td className="col-del no-print">
+                            <button
+                              type="button"
+                              className="btn-del-row"
+                              title="Удалить этап"
+                              onClick={() => handleDeleteStage(stage.id)}
+                            >
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="table-footer-row">
+                        <td colSpan={2}>Итого по смете</td>
+                        <td className="align-right">{totals.totalHours} ч</td>
+                        <td className="align-right">
+                          {formatMoney(totals.totalPrice, proposal.currency)}
+                        </td>
+                        <td className="col-del no-print" />
+                      </tr>
+                    </tfoot>
+                  </table>
                 </div>
               </div>
 
-              <div className="form-grid-2">
-                <div className="field">
-                  <label htmlFor="tone-select">Тон КП</label>
-                  <select
-                    id="tone-select"
-                    className="select"
-                    value={tone}
-                    onChange={(e) => setTone(e.target.value)}
-                  >
-                    {TONES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
+              {/* Технологический стек */}
+              {proposal.techStack?.length > 0 && (
+                <div className="doc-section">
+                  <div className="doc-section-head">
+                    <h3>Рекомендуемый стек</h3>
+                  </div>
+                  <div className="tags-list">
+                    {proposal.techStack.map((tech, i) => (
+                      <span key={`${tech}-${i}`} className="tech-tag">
+                        {tech}
+                      </span>
                     ))}
-                  </select>
+                  </div>
                 </div>
-
-                <div className="field">
-                  <label htmlFor="sender-input">Исполнитель / бренд</label>
-                  <input
-                    id="sender-input"
-                    type="text"
-                    className="input"
-                    placeholder="Например: Евгений · Web"
-                    value={senderName}
-                    onChange={(e) => handleSenderChange(e.target.value)}
-                    maxLength={80}
-                  />
-                </div>
-              </div>
-
-              {error && <div className="alert-error">{error}</div>}
-
-              <button type="submit" className="btn-primary" disabled={loading}>
-                {loading ? (
-                  <>
-                    <span className="spinner" />
-                    Собираем смету...
-                  </>
-                ) : (
-                  <>✨ Сгенерировать КП и смету</>
-                )}
-              </button>
-            </form>
-          </section>
-
-          <section className="card">
-            <div className="card-title">
-              <span>История КП ({history.length})</span>
-              {history.length > 0 && (
-                <button type="button" className="btn-text-danger" onClick={handleClearHistory}>
-                  Очистить
-                </button>
               )}
+
+              {/* Условия и гарантии */}
+              <div className="doc-section">
+                <div className="terms-grid">
+                  <div className="term-box">
+                    <h4>Условия оплаты</h4>
+                    <AutoTextarea
+                      className="editable-textarea"
+                      value={proposal.paymentTerms}
+                      onChange={(e) =>
+                        updateActiveProposal((prev) => ({
+                          ...prev,
+                          paymentTerms: e.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="term-box">
+                    <h4>Гарантии и поддержка</h4>
+                    <AutoTextarea
+                      className="editable-textarea"
+                      value={proposal.guarantees}
+                      onChange={(e) =>
+                        updateActiveProposal((prev) => ({
+                          ...prev,
+                          guarantees: e.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Сопроводительное сообщение для отправки */}
+              <div className="doc-section no-print" style={{ marginBottom: 0 }}>
+                <div className="message-box">
+                  <div className="doc-section-head">
+                    <h3>Готовое сообщение для отправки клиенту</h3>
+                    <button
+                      type="button"
+                      className="btn-secondary btn-left"
+                      onClick={handleCopyClientMessage}
+                    >
+                      📋 Скопировать сообщение
+                    </button>
+                  </div>
+                  <AutoTextarea
+                    className="editable-textarea"
+                    value={proposal.clientMessage}
+                    onChange={(e) =>
+                      updateActiveProposal((prev) => ({
+                        ...prev,
+                        clientMessage: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+            </article>
+          </section>
+        )}
+      </main>
+
+      {/* Выдвижной ящик истории */}
+      {historyOpen && (
+        <div className="drawer-backdrop no-print" onClick={() => setHistoryOpen(false)}>
+          <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <h3>История КП ({history.length})</h3>
+              <div className="doc-toolbar-group">
+                {history.length > 0 && (
+                  <button type="button" className="btn-text-danger" onClick={handleClearHistory}>
+                    Очистить
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-del-row"
+                  aria-label="Закрыть историю"
+                  onClick={() => setHistoryOpen(false)}
+                >
+                  ×
+                </button>
+              </div>
             </div>
 
             {history.length === 0 ? (
@@ -480,9 +817,17 @@ export default function OfferCraftApp() {
                       role="button"
                       tabIndex={0}
                       className={`history-item ${proposal?.id === item.id ? "active" : ""}`}
-                      onClick={() => setProposal(item)}
+                      onClick={() => {
+                        setProposal(item);
+                        setBriefCollapsed(true);
+                        setHistoryOpen(false);
+                      }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") setProposal(item);
+                        if (e.key === "Enter" || e.key === " ") {
+                          setProposal(item);
+                          setBriefCollapsed(true);
+                          setHistoryOpen(false);
+                        }
                       }}
                     >
                       <div className="history-info">
@@ -505,279 +850,9 @@ export default function OfferCraftApp() {
                 })}
               </div>
             )}
-          </section>
-        </aside>
-
-        {/* Правая панель: Документ КП */}
-        <section className="preview-panel">
-          {!proposal ? (
-            <div className="empty-state">
-              <div className="empty-icon">📄</div>
-              <h2>Готовое КП за 10 секунд</h2>
-              <p>
-                Опишите задачу клиента слева или нажмите на один из готовых примеров. Приложение
-                разложит проект на этапы, посчитает часы и стоимость, а вы сможете отредактировать
-                любую цифру и скачать PDF.
-              </p>
-              <div className="steps-mini">
-                <span className="step-pill">1. Выберите пример или введите бриф</span>
-                <span className="step-pill">2. Поправьте часы и цены в таблице</span>
-                <span className="step-pill">3. Скачайте PDF или скопируйте текст</span>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="doc-toolbar no-print">
-                <div className="doc-toolbar-group">
-                  <span className="empty-muted">
-                    Любое поле и цифру в документе можно редактировать кликом
-                  </span>
-                </div>
-                <div className="doc-toolbar-group">
-                  <button type="button" className="btn-secondary" onClick={handleCopyMarkdown}>
-                    📋 Копировать текст
-                  </button>
-                  <button type="button" className="btn-accent-sm" onClick={handleExportPdf}>
-                    🖨️ Скачать PDF
-                  </button>
-                </div>
-              </div>
-
-              <article className="doc-sheet">
-                <header className="doc-header">
-                  <div className="doc-header-main">
-                    <div className="doc-kicker">
-                      Коммерческое предложение · {proposal.proposalNumber}
-                    </div>
-                    <AutoTextarea
-                      className="doc-title-input"
-                      value={proposal.title}
-                      onChange={(e) =>
-                        updateActiveProposal((prev) => ({ ...prev, title: e.target.value }))
-                      }
-                      aria-label="Заголовок коммерческого предложения"
-                    />
-                  </div>
-                  <div className="doc-meta-box">
-                    <div>
-                      Дата: <strong>{proposal.createdDate}</strong>
-                    </div>
-                    <div>
-                      Действует до: <strong>{proposal.validUntil}</strong>
-                    </div>
-                    {proposal.senderName && (
-                      <div>
-                        Исполнитель: <strong>{proposal.senderName}</strong>
-                      </div>
-                    )}
-                  </div>
-                </header>
-
-                {/* Итоговые показатели */}
-                <div className="kpi-grid">
-                  <div className="kpi-card">
-                    <div className="kpi-label">Итоговая стоимость</div>
-                    <div className="kpi-value accent">
-                      {formatMoney(totals.totalPrice, proposal.currency)}
-                    </div>
-                  </div>
-                  <div className="kpi-card">
-                    <div className="kpi-label">Трудозатраты</div>
-                    <div className="kpi-value">{totals.totalHours} ч</div>
-                  </div>
-                  <div className="kpi-card">
-                    <div className="kpi-label">Ориентировочный срок</div>
-                    <div className="kpi-value">~{totals.workingDays} раб. дн.</div>
-                  </div>
-                </div>
-
-                {/* Суть решения */}
-                <div className="doc-section">
-                  <div className="doc-section-head">
-                    <h3>Понимание задачи и решение</h3>
-                  </div>
-                  <AutoTextarea
-                    className="editable-textarea"
-                    value={proposal.summary}
-                    onChange={(e) =>
-                      updateActiveProposal((prev) => ({ ...prev, summary: e.target.value }))
-                    }
-                  />
-                </div>
-
-                {/* Интерактивная таблица сметы */}
-                <div className="doc-section">
-                  <div className="doc-section-head">
-                    <h3>Этапы работ и смета</h3>
-                    <button
-                      type="button"
-                      className="btn-secondary no-print"
-                      onClick={handleAddStage}
-                    >
-                      + Добавить этап
-                    </button>
-                  </div>
-
-                  <div className="table-wrap">
-                    <table className="stages-table">
-                      <thead>
-                        <tr>
-                          <th className="col-num">#</th>
-                          <th>Этап и результат</th>
-                          <th className="col-hours align-right">Часы</th>
-                          <th className="col-price align-right">Стоимость</th>
-                          <th className="col-del no-print" aria-label="Удалить" />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {proposal.stages.map((stage, idx) => (
-                          <tr key={stage.id}>
-                            <td className="col-num">{idx + 1}</td>
-                            <td>
-                              <AutoTextarea
-                                className="cell-input bold"
-                                value={stage.title}
-                                onChange={(e) =>
-                                  handleStageChange(stage.id, "title", e.target.value)
-                                }
-                              />
-                              <AutoTextarea
-                                className="cell-input muted"
-                                value={stage.description}
-                                onChange={(e) =>
-                                  handleStageChange(stage.id, "description", e.target.value)
-                                }
-                              />
-                            </td>
-                            <td className="col-hours">
-                              <input
-                                type="number"
-                                min="0"
-                                step="1"
-                                className="cell-input num"
-                                value={stage.hours}
-                                onChange={(e) =>
-                                  handleStageChange(stage.id, "hours", e.target.value)
-                                }
-                              />
-                            </td>
-                            <td className="col-price">
-                              <input
-                                type="number"
-                                min="0"
-                                step="100"
-                                className="cell-input num"
-                                value={stage.price}
-                                onChange={(e) =>
-                                  handleStageChange(stage.id, "price", e.target.value)
-                                }
-                              />
-                            </td>
-                            <td className="col-del no-print">
-                              <button
-                                type="button"
-                                className="btn-del-row"
-                                title="Удалить этап"
-                                onClick={() => handleDeleteStage(stage.id)}
-                              >
-                                ×
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot>
-                        <tr className="table-footer-row">
-                          <td colSpan={2}>Итого по смете</td>
-                          <td className="align-right">{totals.totalHours} ч</td>
-                          <td className="align-right">
-                            {formatMoney(totals.totalPrice, proposal.currency)}
-                          </td>
-                          <td className="col-del no-print" />
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Технологический стек */}
-                {proposal.techStack?.length > 0 && (
-                  <div className="doc-section">
-                    <div className="doc-section-head">
-                      <h3>Рекомендуемый стек</h3>
-                    </div>
-                    <div className="tags-list">
-                      {proposal.techStack.map((tech, i) => (
-                        <span key={`${tech}-${i}`} className="tech-tag">
-                          {tech}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Условия и гарантии */}
-                <div className="doc-section">
-                  <div className="terms-grid">
-                    <div className="term-box">
-                      <h4>Условия оплаты</h4>
-                      <AutoTextarea
-                        className="editable-textarea"
-                        value={proposal.paymentTerms}
-                        onChange={(e) =>
-                          updateActiveProposal((prev) => ({
-                            ...prev,
-                            paymentTerms: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className="term-box">
-                      <h4>Гарантии и поддержка</h4>
-                      <AutoTextarea
-                        className="editable-textarea"
-                        value={proposal.guarantees}
-                        onChange={(e) =>
-                          updateActiveProposal((prev) => ({
-                            ...prev,
-                            guarantees: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Сопроводительное сообщение для отправки */}
-                <div className="doc-section no-print" style={{ marginBottom: 0 }}>
-                  <div className="message-box">
-                    <div className="doc-section-head">
-                      <h3>Готовое сообщение для отправки клиенту</h3>
-                      <button
-                        type="button"
-                        className="btn-secondary btn-left"
-                        onClick={handleCopyClientMessage}
-                      >
-                        📋 Скопировать сообщение
-                      </button>
-                    </div>
-                    <AutoTextarea
-                      className="editable-textarea"
-                      value={proposal.clientMessage}
-                      onChange={(e) =>
-                        updateActiveProposal((prev) => ({
-                          ...prev,
-                          clientMessage: e.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-                </div>
-              </article>
-            </>
-          )}
-        </section>
-      </main>
+          </aside>
+        </div>
+      )}
 
       {toast && <div className="toast">{toast}</div>}
     </>
