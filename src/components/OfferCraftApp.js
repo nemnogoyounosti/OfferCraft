@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
   CURRENCIES,
   PROJECT_TYPES,
@@ -17,6 +17,38 @@ import {
 const STORAGE_HISTORY_KEY = "offercraft_history_v1";
 const STORAGE_SENDER_KEY = "offercraft_sender_v1";
 const STORAGE_THEME_KEY = "offercraft_theme_v1";
+
+function AutoTextarea({ value, onChange, className = "", placeholder = "", ...props }) {
+  const ref = useRef(null);
+
+  const adjustHeight = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
+  useEffect(() => {
+    adjustHeight();
+  }, [value, adjustHeight]);
+
+  useEffect(() => {
+    window.addEventListener("resize", adjustHeight);
+    return () => window.removeEventListener("resize", adjustHeight);
+  }, [adjustHeight]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      onChange={onChange}
+      placeholder={placeholder}
+      className={`auto-textarea ${className}`.trim()}
+      {...props}
+    />
+  );
+}
 
 export default function OfferCraftApp() {
   // Настройки формы
@@ -268,15 +300,25 @@ export default function OfferCraftApp() {
       <header className="app-header">
         <div className="header-inner">
           <div className="brand">
-            <div className="brand-logo">OC</div>
+            <div className="brand-logo" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M7 3.5H14.5L19 8V20.5C19 21.05 18.55 21.5 18 21.5H7C6.45 21.5 6 21.05 6 20.5V4.5C6 3.95 6.45 3.5 7 3.5Z"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinejoin="round"
+                />
+                <path d="M14 3.5V8.5H19" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
+                <path d="M9.5 13H15.5M9.5 16.5H13.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+              </svg>
+            </div>
             <div>
-              <h1 className="brand-title">OfferCraft AI</h1>
-              <p className="brand-sub">Генератор коммерческих предложений и смет</p>
+              <h1 className="brand-title">OfferCraft</h1>
+              <p className="brand-sub">Коммерческие предложения и сметы</p>
             </div>
           </div>
 
           <div className="header-actions">
-            <span className="badge-ai">Next.js + Gemini API</span>
             <button type="button" className="icon-btn" onClick={toggleTheme} aria-label="Сменить тему">
               {theme === "light" ? "🌙 Тёмная" : "☀️ Светлая"}
             </button>
@@ -391,7 +433,7 @@ export default function OfferCraftApp() {
                     id="sender-input"
                     type="text"
                     className="input"
-                    placeholder="Например: Евгений · Web & AI"
+                    placeholder="Например: Евгений · Web"
                     value={senderName}
                     onChange={(e) => handleSenderChange(e.target.value)}
                     maxLength={80}
@@ -405,7 +447,7 @@ export default function OfferCraftApp() {
                 {loading ? (
                   <>
                     <span className="spinner" />
-                    AI собирает смету...
+                    Собираем смету...
                   </>
                 ) : (
                   <>✨ Сгенерировать КП и смету</>
@@ -473,9 +515,9 @@ export default function OfferCraftApp() {
               <div className="empty-icon">📄</div>
               <h2>Готовое КП за 10 секунд</h2>
               <p>
-                Опишите задачу клиента слева или нажмите на один из готовых примеров. AI разложит
-                проект на этапы, посчитает часы и стоимость, а вы сможете отредактировать любую
-                цифру и скачать PDF.
+                Опишите задачу клиента слева или нажмите на один из готовых примеров. Приложение
+                разложит проект на этапы, посчитает часы и стоимость, а вы сможете отредактировать
+                любую цифру и скачать PDF.
               </p>
               <div className="steps-mini">
                 <span className="step-pill">1. Выберите пример или введите бриф</span>
@@ -503,12 +545,11 @@ export default function OfferCraftApp() {
 
               <article className="doc-sheet">
                 <header className="doc-header">
-                  <div style={{ flex: 1 }}>
+                  <div className="doc-header-main">
                     <div className="doc-kicker">
                       Коммерческое предложение · {proposal.proposalNumber}
                     </div>
-                    <input
-                      type="text"
+                    <AutoTextarea
                       className="doc-title-input"
                       value={proposal.title}
                       onChange={(e) =>
@@ -555,9 +596,8 @@ export default function OfferCraftApp() {
                   <div className="doc-section-head">
                     <h3>Понимание задачи и решение</h3>
                   </div>
-                  <textarea
+                  <AutoTextarea
                     className="editable-textarea"
-                    rows={3}
                     value={proposal.summary}
                     onChange={(e) =>
                       updateActiveProposal((prev) => ({ ...prev, summary: e.target.value }))
@@ -594,17 +634,15 @@ export default function OfferCraftApp() {
                           <tr key={stage.id}>
                             <td className="col-num">{idx + 1}</td>
                             <td>
-                              <input
-                                type="text"
+                              <AutoTextarea
                                 className="cell-input bold"
                                 value={stage.title}
                                 onChange={(e) =>
                                   handleStageChange(stage.id, "title", e.target.value)
                                 }
                               />
-                              <textarea
-                                rows={2}
-                                className="cell-input muted cell-textarea"
+                              <AutoTextarea
+                                className="cell-input muted"
                                 value={stage.description}
                                 onChange={(e) =>
                                   handleStageChange(stage.id, "description", e.target.value)
@@ -683,9 +721,8 @@ export default function OfferCraftApp() {
                   <div className="terms-grid">
                     <div className="term-box">
                       <h4>Условия оплаты</h4>
-                      <textarea
+                      <AutoTextarea
                         className="editable-textarea"
-                        rows={3}
                         value={proposal.paymentTerms}
                         onChange={(e) =>
                           updateActiveProposal((prev) => ({
@@ -697,9 +734,8 @@ export default function OfferCraftApp() {
                     </div>
                     <div className="term-box">
                       <h4>Гарантии и поддержка</h4>
-                      <textarea
+                      <AutoTextarea
                         className="editable-textarea"
-                        rows={3}
                         value={proposal.guarantees}
                         onChange={(e) =>
                           updateActiveProposal((prev) => ({
@@ -719,15 +755,14 @@ export default function OfferCraftApp() {
                       <h3>Готовое сообщение для отправки клиенту</h3>
                       <button
                         type="button"
-                        className="btn-secondary"
+                        className="btn-secondary btn-left"
                         onClick={handleCopyClientMessage}
                       >
                         📋 Скопировать сообщение
                       </button>
                     </div>
-                    <textarea
+                    <AutoTextarea
                       className="editable-textarea"
-                      rows={4}
                       value={proposal.clientMessage}
                       onChange={(e) =>
                         updateActiveProposal((prev) => ({
