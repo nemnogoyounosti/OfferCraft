@@ -1,0 +1,17 @@
+{
+  "name": "offercraft-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI-генератор коммерческих предложений и смет на Next.js + Gemini API",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@google/genai": "^1.0.0",
+    "next": "^15.3.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}
