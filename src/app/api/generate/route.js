@@ -14,15 +14,19 @@ const RESPONSE_SCHEMA = {
     },
     stages: {
       type: Type.ARRAY,
-      description: "От 4 до 7 логичных этапов реализации проекта",
+      description: "От 4 до 7 логичных этапов реализации проекта (последний 1 этап можно сделать рекомендуемой дополнительной опцией)",
       items: {
         type: Type.OBJECT,
         properties: {
           title: { type: Type.STRING, description: "Название этапа" },
           description: { type: Type.STRING, description: "Что конкретно получает клиент на этом этапе (1-2 предложения)" },
           hours: { type: Type.NUMBER, description: "Оценка трудозатрат в часах (целое положительное число)" },
+          isOptional: {
+            type: Type.BOOLEAN,
+            description: "false для обязательных этапов базовой сметы, true только для 1 необязательного доп. этапа (например, расширенное SEO, развитие или аналитика)",
+          },
         },
-        required: ["title", "description", "hours"],
+        required: ["title", "description", "hours", "isOptional"],
       },
     },
     techStack: {
@@ -52,7 +56,7 @@ const TONE_MAP = {
   premium: "премиальный, уверенный, уровня сильной digital-студии",
 };
 
-function buildPrompt({ task, projectType, currency, hourlyRate, tone, senderName }) {
+function buildPrompt({ task, projectType, currency, hourlyRate, tone, senderName, clientName }) {
   const toneDesc = TONE_MAP[tone] || TONE_MAP.business;
   return `Ты — опытный руководитель digital-проектов и веб-разработчик.
 Составь профессиональное, реалистичное коммерческое предложение (КП) и смету на русском языке.
@@ -63,19 +67,24 @@ function buildPrompt({ task, projectType, currency, hourlyRate, tone, senderName
 - Валюта расчёта: ${currency}
 - Базовая часовая ставка исполнителя: ${hourlyRate} ${currency}/час
 - Тон общения: ${toneDesc}
+${clientName ? `- Заказчик (компания или имя клиента): ${clientName}` : ""}
 ${senderName ? `- Исполнитель / студия: ${senderName}` : ""}
 
 Требования:
-1. Разбей работу на 4–7 понятных клиенту этапов (например: аналитика и прототип, дизайн, вёрстка и фронтенд, бэкенд/интеграции, тестирование и запуск).
-2. Оценка в часах должна быть реалистичной для описанной задачи (целые числа >= 1).
-3. В clientMessage напиши готовый текст для отправки клиенту в мессенджер (без плейсхолдеров вроде [Имя], сразу готово к копированию).
-4. Верни строго валидный JSON по заданной схеме.`;
+1. Разбей работу на 5–7 понятных клиенту этапов (аналитика/прототип, дизайн, вёрстка и фронтенд, бэкенд/интеграции, тестирование и запуск).
+2. Основные этапы пометь isOptional: false. Ровно 1 последний этап сделай полезным дополнительным расширением (isOptional: true), которое клиент может включить по желанию.
+3. Оценка в часах должна быть реалистичной для описанной задачи (целые числа >= 1).
+4. В clientMessage напиши готовый текст для отправки клиенту в мессенджер (без квадратных скобок и плейсхолдеров, сразу готово к копированию).
+5. Верни строго валидный JSON по заданной схеме.`;
 }
 
 async function generateWithFallback(ai, preferredModel, prompt) {
-  const candidates = [preferredModel, "gemini-2.5-flash", "gemini-2.0-flash"].filter(
-    (v, i, arr) => Boolean(v) && arr.indexOf(v) === i
-  );
+  const candidates = [
+    preferredModel,
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+  ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
 
   let lastError = null;
 
@@ -97,7 +106,6 @@ async function generateWithFallback(ai, preferredModel, prompt) {
     } catch (err) {
       lastError = err;
       const status = err?.status || err?.code;
-      // Если 404 (модель недоступна) или 503 (перегрузка), пробуем следующую модель
       if (status === 404 || status === 503 || String(err?.message || "").includes("not found")) {
         continue;
       }
@@ -126,10 +134,11 @@ export async function POST(request) {
     const safeRate = Number.isFinite(hourlyRate) && hourlyRate > 0 ? Math.min(hourlyRate, 1000000) : 2500;
     const tone = String(body?.tone || "business");
     const senderName = String(body?.senderName || "").trim().slice(0, 80);
+    const clientName = String(body?.clientName || "").trim().slice(0, 80);
 
     if (task.length < 15) {
       return NextResponse.json(
-        { error: "Опишите задачу чуть подробнее (минимум 15 символов), чтобы AI составил точную смету." },
+        { error: "Опишите задачу чуть подробнее (минимум 15 символов), чтобы рассчитать точную смету." },
         { status: 400 }
       );
     }
@@ -142,8 +151,16 @@ export async function POST(request) {
     }
 
     const ai = new GoogleGenAI({ apiKey });
-    const prompt = buildPrompt({ task, projectType, currency, hourlyRate: safeRate, tone, senderName });
-    const preferredModel = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+    const prompt = buildPrompt({
+      task,
+      projectType,
+      currency,
+      hourlyRate: safeRate,
+      tone,
+      senderName,
+      clientName,
+    });
+    const preferredModel = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
     const { text, modelUsed } = await generateWithFallback(ai, preferredModel, prompt);
 
@@ -152,18 +169,21 @@ export async function POST(request) {
 
     const stages = rawStages.map((stage, idx) => {
       const hours = Math.max(1, Math.round(Number(stage?.hours) || 4));
+      // Гарантируем, что минимум первый этап всегда включён
+      const isOptional = idx > 0 && Boolean(stage?.isOptional);
       return {
         id: `stage-${Date.now()}-${idx}`,
         title: String(stage?.title || `Этап ${idx + 1}`).trim(),
         description: String(stage?.description || "").trim(),
         hours,
         price: Math.round(hours * safeRate),
+        included: !isOptional,
       };
     });
 
     if (stages.length === 0) {
       return NextResponse.json(
-        { error: "AI вернул пустую смету. Попробуйте уточнить задачу и повторить." },
+        { error: "Не удалось сформировать этапы сметы. Уточните описание задачи и попробуйте снова." },
         { status: 502 }
       );
     }
@@ -176,12 +196,17 @@ export async function POST(request) {
         ? parsed.techStack.map((t) => String(t).trim()).filter(Boolean).slice(0, 10)
         : [],
       paymentTerms: String(parsed.paymentTerms || "50% предоплата до старта, 50% после приёмки работ.").trim(),
-      guarantees: String(parsed.guarantees || "14 дней бесплатной технической поддержки после запуска и передача всех исходников.").trim(),
+      guarantees: String(
+        parsed.guarantees || "14 дней бесплатной технической поддержки после запуска и передача всех исходников."
+      ).trim(),
       clientMessage: String(parsed.clientMessage || "").trim(),
       currency,
       hourlyRate: safeRate,
       projectType,
       senderName,
+      clientName,
+      discountPercent: 0,
+      taxPercent: 0,
       modelUsed,
     });
   } catch (err) {
@@ -191,20 +216,20 @@ export async function POST(request) {
 
     if (status === 429 || msg.includes("429") || msg.toLowerCase().includes("quota")) {
       return NextResponse.json(
-        { error: "Превышен лимит запросов к Gemini API. Подождите 30–60 секунд и попробуйте снова." },
+        { error: "Превышен лимит запросов к Gemini API. Подождите 30–60 секунд и повторите попытку." },
         { status: 429 }
       );
     }
 
     if (status === 401 || status === 403 || msg.includes("API key")) {
       return NextResponse.json(
-        { error: "Ошибка авторизации Gemini API. Проверьте корректность GEMINI_API_KEY." },
+        { error: "Ошибка авторизации Gemini API. Проверьте ключ GEMINI_API_KEY в .env.local." },
         { status: 401 }
       );
     }
 
     return NextResponse.json(
-      { error: "Не удалось сгенерировать КП. Попробуйте ещё раз через несколько секунд." },
+      { error: "Не удалось собрать КП. Проверьте соединение и попробуйте ещё раз через пару секунд." },
       { status: 500 }
     );
   }

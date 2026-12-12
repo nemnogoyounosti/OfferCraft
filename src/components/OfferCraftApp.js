@@ -5,18 +5,87 @@ import {
   CURRENCIES,
   PROJECT_TYPES,
   TONES,
+  TAX_PRESETS,
+  STAGE_COLORS,
   PRESETS,
   formatMoney,
   formatDateRu,
   addDays,
   generateProposalNumber,
+  normalizeProposal,
   calculateTotals,
   proposalToMarkdown,
 } from "@/lib/presets";
+import {
+  IconLogo,
+  IconSpark,
+  IconBolt,
+  IconHistory,
+  IconSun,
+  IconMoon,
+  IconCopy,
+  IconCheck,
+  IconPrint,
+  IconEdit,
+  IconEye,
+  IconPlus,
+  IconClose,
+  IconChevron,
+} from "@/components/Icons";
 
 const STORAGE_HISTORY_KEY = "offercraft_history_v1";
 const STORAGE_SENDER_KEY = "offercraft_sender_v1";
 const STORAGE_THEME_KEY = "offercraft_theme_v1";
+
+/**
+ * Плавный Count-up пересчёт чисел (канон awesome-ai-motion: power2/cubic-out, 420ms)
+ */
+function useAnimatedNumber(target, duration = 420) {
+  const [display, setDisplay] = useState(target);
+  const currentRef = useRef(target);
+
+  useEffect(() => {
+    const end = Number(target) || 0;
+    const start = Number(currentRef.current) || 0;
+    if (start === end) {
+      setDisplay(end);
+      return;
+    }
+
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      currentRef.current = end;
+      setDisplay(end);
+      return;
+    }
+
+    let rafId = 0;
+    const startTime = performance.now();
+
+    const tick = (now) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const val = start + (end - start) * eased;
+      currentRef.current = val;
+      setDisplay(val);
+
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        currentRef.current = end;
+        setDisplay(end);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [target, duration]);
+
+  return display;
+}
 
 function AutoTextarea({ value, onChange, className = "", placeholder = "", ...props }) {
   const ref = useRef(null);
@@ -51,25 +120,32 @@ function AutoTextarea({ value, onChange, className = "", placeholder = "", ...pr
 }
 
 export default function OfferCraftApp() {
-  // Настройки формы
+  // Настройки формы брифа
   const [task, setTask] = useState("");
+  const [clientName, setClientName] = useState("");
   const [projectType, setProjectType] = useState(PROJECT_TYPES[0]);
   const [currency, setCurrency] = useState("RUB");
   const [hourlyRate, setHourlyRate] = useState(2500);
   const [tone, setTone] = useState("business");
   const [senderName, setSenderName] = useState("");
 
-  // Состояние генерации и активного КП
+  // Состояние документа и режимов
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [proposal, setProposal] = useState(null);
   const [briefCollapsed, setBriefCollapsed] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [viewMode, setViewMode] = useState("edit"); // "edit" | "client"
+  const [hoveredStageId, setHoveredStageId] = useState(null);
 
-  // История, тема, уведомления
+  // История, подтверждение удаления, тема, тосты и статус копирования
   const [history, setHistory] = useState([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [theme, setTheme] = useState("light");
   const [toast, setToast] = useState("");
+  const [copiedTarget, setCopiedTarget] = useState(""); // "md" | "msg" | ""
+
+  const taskInputRef = useRef(null);
 
   const showToast = useCallback((message) => {
     setToast(message);
@@ -78,16 +154,17 @@ export default function OfferCraftApp() {
     }, 2600);
   }, []);
 
-  // Восстановление истории, имени исполнителя и темы при загрузке
+  // Загрузка и миграция данных из localStorage
   useEffect(() => {
     try {
       const savedHistory = localStorage.getItem(STORAGE_HISTORY_KEY);
       if (savedHistory) {
         const parsed = JSON.parse(savedHistory);
         if (Array.isArray(parsed)) {
-          setHistory(parsed);
-          if (parsed.length > 0) {
-            setProposal(parsed[0]);
+          const migrated = parsed.map(normalizeProposal).filter(Boolean);
+          setHistory(migrated);
+          if (migrated.length > 0) {
+            setProposal(migrated[0]);
             setBriefCollapsed(true);
           }
         }
@@ -105,13 +182,24 @@ export default function OfferCraftApp() {
     }
   }, []);
 
+  // Закрытие ящика истории по Escape
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        setHistoryOpen(false);
+        setConfirmClear(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [historyOpen]);
+
   const persistHistory = useCallback((nextHistory) => {
     setHistory(nextHistory);
     try {
       localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(nextHistory.slice(0, 25)));
-    } catch {
-      // Игнорируем переполнение квоты localStorage
-    }
+    } catch {}
   }, []);
 
   const toggleTheme = () => {
@@ -133,23 +221,22 @@ export default function OfferCraftApp() {
   const handleCurrencyChange = (nextCode) => {
     setCurrency(nextCode);
     const found = CURRENCIES.find((c) => c.code === nextCode);
-    if (found) {
-      setHourlyRate(found.defaultRate);
-    }
+    if (found) setHourlyRate(found.defaultRate);
   };
 
   const applyPreset = (preset) => {
     setTask(preset.task);
+    setClientName(preset.clientName || "");
     setProjectType(preset.projectType);
     setCurrency(preset.currency);
     setHourlyRate(preset.hourlyRate);
     setTone(preset.tone);
     setBriefCollapsed(false);
+    setViewMode("edit");
     setError("");
-    showToast(`Загружен пример: ${preset.label}`);
+    showToast(`Подставлен пример: ${preset.label}`);
   };
 
-  // Синхронизация правок в текущем КП с историей
   const updateActiveProposal = (updater) => {
     setProposal((prev) => {
       if (!prev) return prev;
@@ -167,6 +254,7 @@ export default function OfferCraftApp() {
     const trimmed = task.trim();
     if (trimmed.length < 15) {
       setError("Опишите задачу чуть подробнее (минимум 15 символов) или выберите готовый пример выше.");
+      taskInputRef.current?.focus();
       return;
     }
 
@@ -177,6 +265,7 @@ export default function OfferCraftApp() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           task: trimmed,
+          clientName: clientName.trim(),
           projectType,
           currency,
           hourlyRate: Number(hourlyRate) || 2500,
@@ -187,32 +276,33 @@ export default function OfferCraftApp() {
 
       const data = await res.json();
       if (!res.ok) {
-        setError(data?.error || "Ошибка при генерации КП.");
+        setError(data?.error || "Не удалось сформировать КП. Попробуйте ещё раз.");
         return;
       }
 
       const now = new Date();
-      const newProposal = {
+      const newProposal = normalizeProposal({
         ...data,
         id: `kp-${Date.now()}`,
         proposalNumber: generateProposalNumber(history.length),
         createdAt: now.toISOString(),
         createdDate: formatDateRu(now),
         validUntil: formatDateRu(addDays(now, 14)),
-      };
+      });
 
       setProposal(newProposal);
       setBriefCollapsed(true);
+      setViewMode("edit");
       persistHistory([newProposal, ...history]);
-      showToast("Коммерческое предложение готово!");
+      showToast("Коммерческое предложение собрано");
     } catch {
-      setError("Сетевая ошибка. Проверьте подключение к интернету и попробуйте снова.");
+      setError("Сетевая ошибка. Проверьте подключение к интернету и повторите попытку.");
     } finally {
       setLoading(false);
     }
   };
 
-  // Редактирование этапов сметы
+  // Операции со строками сметы
   const handleStageChange = (stageId, field, value) => {
     updateActiveProposal((prev) => {
       const rate = Number(prev.hourlyRate) || 2500;
@@ -236,15 +326,25 @@ export default function OfferCraftApp() {
     });
   };
 
+  const handleToggleStageIncluded = (stageId) => {
+    updateActiveProposal((prev) => ({
+      ...prev,
+      stages: prev.stages.map((s) =>
+        s.id === stageId ? { ...s, included: s.included === false } : s
+      ),
+    }));
+  };
+
   const handleAddStage = () => {
     updateActiveProposal((prev) => {
       const rate = Number(prev.hourlyRate) || 2500;
       const newStage = {
         id: `stage-${Date.now()}`,
         title: "Дополнительный этап",
-        description: "Описание работ и результата этапа",
+        description: "Описание состава работ и результата для клиента",
         hours: 4,
         price: Math.round(4 * rate),
+        included: true,
       };
       return { ...prev, stages: [...prev.stages, newStage] };
     });
@@ -258,8 +358,7 @@ export default function OfferCraftApp() {
   };
 
   // История
-  const handleDeleteHistoryItem = (e, id) => {
-    e.stopPropagation();
+  const handleDeleteHistoryItem = (id) => {
     const next = history.filter((item) => item.id !== id);
     persistHistory(next);
     if (proposal?.id === id) {
@@ -269,19 +368,33 @@ export default function OfferCraftApp() {
   };
 
   const handleClearHistory = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      setTimeout(() => setConfirmClear(false), 3500);
+      return;
+    }
     persistHistory([]);
     setProposal(null);
     setBriefCollapsed(false);
+    setConfirmClear(false);
     setHistoryOpen(false);
-    showToast("История очищена");
+    showToast("История предложений очищена");
   };
 
   // Копирование и PDF
+  const markCopied = (key) => {
+    setCopiedTarget(key);
+    setTimeout(() => {
+      setCopiedTarget((prev) => (prev === key ? "" : prev));
+    }, 2000);
+  };
+
   const handleCopyMarkdown = async () => {
     if (!proposal) return;
     try {
       await navigator.clipboard.writeText(proposalToMarkdown(proposal));
-      showToast("КП скопировано в буфер (Markdown)");
+      markCopied("md");
+      showToast("КП скопировано в Markdown");
     } catch {
       showToast("Не удалось скопировать текст");
     }
@@ -291,6 +404,7 @@ export default function OfferCraftApp() {
     if (!proposal?.clientMessage) return;
     try {
       await navigator.clipboard.writeText(proposal.clientMessage);
+      markCopied("msg");
       showToast("Сообщение для клиента скопировано");
     } catch {
       showToast("Не удалось скопировать сообщение");
@@ -301,27 +415,41 @@ export default function OfferCraftApp() {
     window.print();
   };
 
-  const totals = proposal ? calculateTotals(proposal.stages) : null;
+  const totals = proposal
+    ? calculateTotals(proposal.stages, {
+        discountPercent: proposal.discountPercent,
+        taxPercent: proposal.taxPercent,
+      })
+    : null;
+
+  const animatedPrice = useAnimatedNumber(totals ? totals.totalPrice : 0);
+  const animatedHours = useAnimatedNumber(totals ? totals.totalHours : 0);
+  const animatedDays = useAnimatedNumber(totals ? totals.workingDays : 0);
+
+  const isClientView = viewMode === "client";
+
+  // Данные для интерактивной шкалы структуры бюджета
+  const activeStagesWithColor = proposal
+    ? proposal.stages
+        .map((s, idx) => ({
+          ...s,
+          color: STAGE_COLORS[idx % STAGE_COLORS.length],
+        }))
+        .filter((s) => s.included !== false && Number(s.price) > 0)
+    : [];
 
   return (
     <>
-      <header className="app-header">
+      <header className="app-header no-print">
         <div className="header-inner">
           <div className="brand">
-            <div className="brand-logo" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-                <path
-                  d="M7 3.5H14.5L19 8V20.5C19 21.05 18.55 21.5 18 21.5H7C6.45 21.5 6 21.05 6 20.5V4.5C6 3.95 6.45 3.5 7 3.5Z"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinejoin="round"
-                />
-                <path d="M14 3.5V8.5H19" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
-                <path d="M9.5 13H15.5M9.5 16.5H13.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-              </svg>
+            <div className="brand-logo">
+              <IconLogo size={20} />
             </div>
             <div>
-              <h1 className="brand-title">OfferCraft</h1>
+              <h1 className="brand-title" translate="no">
+                OfferCraft
+              </h1>
               <p className="brand-sub">Коммерческие предложения и сметы</p>
             </div>
           </div>
@@ -330,175 +458,224 @@ export default function OfferCraftApp() {
             <button
               type="button"
               className="icon-btn"
-              onClick={() => setHistoryOpen(true)}
-              aria-label="Открыть историю КП"
+              onClick={() => {
+                setConfirmClear(false);
+                setHistoryOpen(true);
+              }}
+              aria-label="Открыть историю предложений"
             >
-              🗂️ История ({history.length})
+              <IconHistory size={16} />
+              <span>История</span>
+              <span className="count-pill">{history.length}</span>
             </button>
-            <button type="button" className="icon-btn" onClick={toggleTheme} aria-label="Сменить тему">
-              {theme === "light" ? "🌙 Тёмная" : "☀️ Светлая"}
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleTheme}
+              aria-label={theme === "light" ? "Включить тёмную тему" : "Включить светлую тему"}
+            >
+              {theme === "light" ? <IconMoon size={16} /> : <IconSun size={16} />}
+              <span className="hide-xs">{theme === "light" ? "Тёмная" : "Светлая"}</span>
             </button>
           </div>
         </div>
       </header>
 
       <main className="studio-flow">
-        {/* Блок 1: Компактный бриф-бар */}
-        <section className="card brief-card no-print">
-          <div className="brief-head">
-            <div>
-              <h2 className="card-title" style={{ marginBottom: 2 }}>
-                {briefCollapsed && proposal ? "Бриф проекта" : "Опишите задачу клиента"}
-              </h2>
-              {briefCollapsed && proposal && (
-                <p className="empty-muted">
-                  Нажмите «Новый расчёт», чтобы изменить задачу или выбрать другой пример
-                </p>
-              )}
-            </div>
-            {proposal && (
-              <button
-                type="button"
-                className="btn-secondary btn-left"
-                onClick={() => setBriefCollapsed((v) => !v)}
-              >
-                {briefCollapsed ? "✏️ Новый расчёт" : "▲ Свернуть бриф"}
-              </button>
-            )}
-          </div>
-
-          {!briefCollapsed && (
-            <div className="brief-body reveal-up">
-              <div className="presets-row">
-                {PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="preset-chip"
-                    onClick={() => applyPreset(p)}
-                  >
-                    ⚡ {p.label}
-                  </button>
-                ))}
+        {/* Блок 1: Бриф проекта (скрывается в режиме «Превью клиента») */}
+        {!isClientView && (
+          <section className="card brief-card no-print">
+            <div className="brief-head">
+              <div>
+                <h2 className="section-heading">
+                  {briefCollapsed && proposal ? "Бриф проекта" : "Вводные по проекту клиента"}
+                </h2>
+                {briefCollapsed && proposal && (
+                  <p className="empty-muted">
+                    Разверните бриф, чтобы пересчитать смету под новые условия или выбрать пример
+                  </p>
+                )}
               </div>
 
-              <form className="form-stack" onSubmit={handleGenerate}>
-                <div className="field">
-                  <div className="field-label-row">
-                    <label htmlFor="task-input">Описание проекта</label>
-                    <span className="char-counter">{task.length} / 4000</span>
-                  </div>
-                  <textarea
-                    id="task-input"
-                    className="textarea"
-                    placeholder="Опишите, что нужно клиенту: страницы, функции, интеграции, сроки..."
-                    value={task}
-                    onChange={(e) => setTask(e.target.value)}
-                    maxLength={4000}
-                  />
-                </div>
-
-                <div className="brief-params-grid">
-                  <div className="field">
-                    <label htmlFor="type-select">Тип проекта</label>
-                    <select
-                      id="type-select"
-                      className="select"
-                      value={projectType}
-                      onChange={(e) => setProjectType(e.target.value)}
-                    >
-                      {PROJECT_TYPES.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="currency-select">Валюта</label>
-                    <select
-                      id="currency-select"
-                      className="select"
-                      value={currency}
-                      onChange={(e) => handleCurrencyChange(e.target.value)}
-                    >
-                      {CURRENCIES.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="rate-input">Ставка / час</label>
-                    <input
-                      id="rate-input"
-                      type="number"
-                      min="1"
-                      max="1000000"
-                      className="input"
-                      value={hourlyRate}
-                      onChange={(e) => setHourlyRate(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="tone-select">Тон КП</label>
-                    <select
-                      id="tone-select"
-                      className="select"
-                      value={tone}
-                      onChange={(e) => setTone(e.target.value)}
-                    >
-                      {TONES.map((t) => (
-                        <option key={t.value} value={t.value}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="sender-input">Исполнитель / бренд</label>
-                    <input
-                      id="sender-input"
-                      type="text"
-                      className="input"
-                      placeholder="Например: Евгений · Web"
-                      value={senderName}
-                      onChange={(e) => handleSenderChange(e.target.value)}
-                      maxLength={80}
-                    />
-                  </div>
-                </div>
-
-                {error && <div className="alert-error">{error}</div>}
-
-                <div className="brief-submit-row">
-                  <button type="submit" className="btn-primary" disabled={loading}>
-                    {loading ? (
-                      <>
-                        <span className="spinner" />
-                        Собираем смету...
-                      </>
-                    ) : (
-                      <>✨ Сгенерировать КП и смету</>
-                    )}
-                  </button>
-                </div>
-              </form>
+              {proposal && (
+                <button
+                  type="button"
+                  className="btn-secondary btn-left"
+                  onClick={() => setBriefCollapsed((v) => !v)}
+                  aria-expanded={!briefCollapsed}
+                >
+                  <IconChevron up={!briefCollapsed} size={15} />
+                  <span>{briefCollapsed ? "Новый расчёт" : "Свернуть бриф"}</span>
+                </button>
+              )}
             </div>
-          )}
-        </section>
+
+            {!briefCollapsed && (
+              <div className="brief-body reveal-up">
+                <div className="presets-row" role="group" aria-label="Готовые примеры задач">
+                  {PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className="preset-chip"
+                      onClick={() => applyPreset(p)}
+                    >
+                      <IconBolt size={13} />
+                      <span>{p.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <form className="form-stack" onSubmit={handleGenerate} noValidate>
+                  <div className="field">
+                    <div className="field-label-row">
+                      <label htmlFor="task-input">Описание задачи</label>
+                      <span className="char-counter mono">{task.length} / 4000</span>
+                    </div>
+                    <textarea
+                      ref={taskInputRef}
+                      id="task-input"
+                      name="task"
+                      className="textarea"
+                      placeholder="Опишите задачу клиента: разделы, функционал, интеграции, желаемые сроки…"
+                      value={task}
+                      onChange={(e) => setTask(e.target.value)}
+                      maxLength={4000}
+                    />
+                  </div>
+
+                  <div className="brief-params-grid">
+                    <div className="field">
+                      <label htmlFor="client-input">Заказчик / компания</label>
+                      <input
+                        id="client-input"
+                        name="clientName"
+                        type="text"
+                        autoComplete="off"
+                        className="input"
+                        placeholder="Например: Бюро Forma…"
+                        value={clientName}
+                        onChange={(e) => setClientName(e.target.value)}
+                        maxLength={80}
+                      />
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="type-select">Тип проекта</label>
+                      <select
+                        id="type-select"
+                        name="projectType"
+                        className="select"
+                        value={projectType}
+                        onChange={(e) => setProjectType(e.target.value)}
+                      >
+                        {PROJECT_TYPES.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="tone-select">Тон подачи</label>
+                      <select
+                        id="tone-select"
+                        name="tone"
+                        className="select"
+                        value={tone}
+                        onChange={(e) => setTone(e.target.value)}
+                      >
+                        {TONES.map((t) => (
+                          <option key={t.value} value={t.value}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="currency-select">Валюта сметы</label>
+                      <select
+                        id="currency-select"
+                        name="currency"
+                        className="select"
+                        value={currency}
+                        onChange={(e) => handleCurrencyChange(e.target.value)}
+                      >
+                        {CURRENCIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="rate-input">Ставка в час</label>
+                      <input
+                        id="rate-input"
+                        name="hourlyRate"
+                        type="number"
+                        inputMode="numeric"
+                        min="1"
+                        max="1000000"
+                        className="input mono"
+                        value={hourlyRate}
+                        onChange={(e) => setHourlyRate(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="sender-input">Исполнитель / бренд</label>
+                      <input
+                        id="sender-input"
+                        name="senderName"
+                        type="text"
+                        autoComplete="off"
+                        className="input"
+                        placeholder="Например: Евгений · Web Studio…"
+                        value={senderName}
+                        onChange={(e) => handleSenderChange(e.target.value)}
+                        maxLength={80}
+                      />
+                    </div>
+                  </div>
+
+                  {error && (
+                    <div className="alert-error" role="alert" aria-live="polite">
+                      {error}
+                    </div>
+                  )}
+
+                  <div className="brief-submit-row">
+                    <button type="submit" className="btn-primary" disabled={loading}>
+                      {loading ? (
+                        <>
+                          <span className="spinner" aria-hidden="true" />
+                          <span>Собираем смету…</span>
+                        </>
+                      ) : (
+                        <>
+                          <IconSpark size={16} />
+                          <span>Собрать КП и смету</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Блок 2: Живой скелетон во время генерации */}
         {loading && (
-          <section className="doc-sheet skeleton-sheet reveal-up" aria-busy="true">
+          <section className="doc-sheet skeleton-sheet reveal-up" aria-busy="true" aria-live="polite">
             <div className="skeleton-line w-40" />
             <div className="skeleton-line w-75 h-lg" />
-            <div className="kpi-grid" style={{ marginTop: 24 }}>
+            <div className="kpi-grid" style={{ marginTop: 20 }}>
               <div className="skeleton-box" />
               <div className="skeleton-box" />
               <div className="skeleton-box" />
@@ -509,87 +686,186 @@ export default function OfferCraftApp() {
           </section>
         )}
 
-        {/* Блок 3: Пустое состояние или готовый документ КП */}
+        {/* Блок 3: Пустое состояние */}
         {!loading && !proposal && (
           <section className="empty-state reveal-up">
-            <div className="empty-icon">📄</div>
-            <h2>Готовое КП за 10 секунд</h2>
+            <div className="empty-icon">
+              <IconLogo size={26} />
+            </div>
+            <h2>Интерактивное коммерческое предложение за 10 секунд</h2>
             <p>
-              Выберите один из готовых примеров выше или опишите задачу клиента. Приложение разложит
-              проект на этапы, посчитает часы и стоимость, а вы сможете отредактировать любую цифру
-              и скачать аккуратный PDF.
+              Выберите пример выше или вставьте заметки со звонка с клиентом. Приложение разложит
+              проект на этапы с опциями, построит структуру бюджета и подготовит чистый лист для
+              отправки или сохранения в PDF.
             </p>
             <div className="steps-mini">
-              <span className="step-pill">1. Бриф или пример в 1 клик</span>
-              <span className="step-pill">2. Редактируемая смета</span>
-              <span className="step-pill">3. Экспорт в PDF / Markdown</span>
+              <span className="step-pill">1. Вводные или готовый пресет</span>
+              <span className="step-pill">2. Настройка этапов, опций и скидки</span>
+              <span className="step-pill">3. Режим клиента и печать в PDF</span>
             </div>
           </section>
         )}
 
+        {/* Блок 4: Документ КП */}
         {!loading && proposal && (
           <section className="preview-panel reveal-up">
             <div className="doc-toolbar no-print">
-              <div className="doc-toolbar-group">
-                <span className="empty-muted">
-                  Любое поле и цифру в документе можно редактировать кликом
-                </span>
+              {/* Скользящий переключатель Редактор / Глазами клиента */}
+              <div className="segmented-control" role="tablist" aria-label="Режим просмотра документа">
+                <span
+                  className="segmented-thumb"
+                  style={{
+                    transform: isClientView ? "translateX(100%)" : "translateX(0%)",
+                  }}
+                  aria-hidden="true"
+                />
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!isClientView}
+                  className={`segmented-btn ${!isClientView ? "active" : ""}`}
+                  onClick={() => setViewMode("edit")}
+                >
+                  <IconEdit size={14} />
+                  <span>Редактор</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isClientView}
+                  className={`segmented-btn ${isClientView ? "active" : ""}`}
+                  onClick={() => setViewMode("client")}
+                >
+                  <IconEye size={14} />
+                  <span>Глазами клиента</span>
+                </button>
               </div>
+
               <div className="doc-toolbar-group">
                 <button type="button" className="btn-secondary btn-left" onClick={handleCopyMarkdown}>
-                  📋 Копировать текст
+                  {copiedTarget === "md" ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                  <span>{copiedTarget === "md" ? "Скопировано" : "В Markdown"}</span>
                 </button>
                 <button type="button" className="btn-accent-sm btn-left" onClick={handleExportPdf}>
-                  🖨️ Скачать PDF
+                  <IconPrint size={15} />
+                  <span>Сохранить PDF</span>
                 </button>
               </div>
             </div>
 
-            <article className="doc-sheet">
+            <article className={`doc-sheet ${isClientView ? "client-mode" : ""}`}>
+              {/* Верхняя шапка документа */}
               <header className="doc-header">
                 <div className="doc-header-main">
-                  <div className="doc-kicker">
-                    Коммерческое предложение · {proposal.proposalNumber}
+                  <div className="doc-eyebrow">
+                    <span>Коммерческое предложение</span>
+                    <span className="doc-number mono">{proposal.proposalNumber}</span>
                   </div>
-                  <AutoTextarea
-                    className="doc-title-input"
-                    value={proposal.title}
-                    onChange={(e) =>
-                      updateActiveProposal((prev) => ({ ...prev, title: e.target.value }))
-                    }
-                    aria-label="Заголовок коммерческого предложения"
-                  />
+
+                  {isClientView ? (
+                    <h2 className="doc-title-static">{proposal.title}</h2>
+                  ) : (
+                    <AutoTextarea
+                      className="doc-title-input"
+                      value={proposal.title}
+                      onChange={(e) =>
+                        updateActiveProposal((prev) => ({ ...prev, title: e.target.value }))
+                      }
+                      aria-label="Заголовок коммерческого предложения"
+                    />
+                  )}
+
+                  {/* Блок Заказчик / Исполнитель */}
+                  <div className="parties-row">
+                    {(!isClientView || proposal.clientName) && (
+                      <div className="party-item">
+                        <span className="party-label">Заказчик:</span>
+                        {isClientView ? (
+                          <strong>{proposal.clientName}</strong>
+                        ) : (
+                          <input
+                            type="text"
+                            className="party-input"
+                            placeholder="Указать клиента…"
+                            value={proposal.clientName || ""}
+                            onChange={(e) =>
+                              updateActiveProposal((prev) => ({
+                                ...prev,
+                                clientName: e.target.value,
+                              }))
+                            }
+                            aria-label="Заказчик"
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {(!isClientView || proposal.senderName) && (
+                      <div className="party-item">
+                        <span className="party-label">Исполнитель:</span>
+                        {isClientView ? (
+                          <strong>{proposal.senderName}</strong>
+                        ) : (
+                          <input
+                            type="text"
+                            className="party-input"
+                            placeholder="Указать исполнителя…"
+                            value={proposal.senderName || ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              handleSenderChange(val);
+                              updateActiveProposal((prev) => ({ ...prev, senderName: val }));
+                            }}
+                            aria-label="Исполнитель"
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
+
                 <div className="doc-meta-box">
                   <div>
-                    Дата: <strong>{proposal.createdDate}</strong>
+                    Дата: <strong className="mono">{proposal.createdDate}</strong>
                   </div>
                   <div>
-                    Действует до: <strong>{proposal.validUntil}</strong>
+                    Действует до: <strong className="mono">{proposal.validUntil}</strong>
                   </div>
-                  {proposal.senderName && (
-                    <div>
-                      Исполнитель: <strong>{proposal.senderName}</strong>
-                    </div>
-                  )}
                 </div>
               </header>
 
-              {/* Итоговые показатели */}
+              {/* Итоговые KPI с плавным Count-up */}
               <div className="kpi-grid">
-                <div className="kpi-card">
+                <div className="kpi-card primary">
                   <div className="kpi-label">Итоговая стоимость</div>
-                  <div className="kpi-value accent">
-                    {formatMoney(totals.totalPrice, proposal.currency)}
+                  <div className="kpi-value accent mono">
+                    {formatMoney(animatedPrice, proposal.currency)}
+                  </div>
+                  {totals.optionalCount > 0 && (
+                    <div className="kpi-sub">
+                      + опции на{" "}
+                      <span className="mono">
+                        {formatMoney(totals.optionalPrice, proposal.currency)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="kpi-card">
+                  <div className="kpi-label">Объём работ</div>
+                  <div className="kpi-value mono">{Math.round(animatedHours * 10) / 10}&nbsp;ч</div>
+                  <div className="kpi-sub">
+                    ставка{" "}
+                    <span className="mono">
+                      {formatMoney(proposal.hourlyRate, proposal.currency)}/ч
+                    </span>
                   </div>
                 </div>
-                <div className="kpi-card">
-                  <div className="kpi-label">Трудозатраты</div>
-                  <div className="kpi-value">{totals.totalHours} ч</div>
-                </div>
+
                 <div className="kpi-card">
                   <div className="kpi-label">Ориентировочный срок</div>
-                  <div className="kpi-value">~{totals.workingDays} раб. дн.</div>
+                  <div className="kpi-value mono">~{Math.round(animatedDays)}&nbsp;раб.&nbsp;дн.</div>
+                  <div className="kpi-sub">при темпе 6 прод. часов в день</div>
                 </div>
               </div>
 
@@ -598,107 +874,322 @@ export default function OfferCraftApp() {
                 <div className="doc-section-head">
                   <h3>Понимание задачи и решение</h3>
                 </div>
-                <AutoTextarea
-                  className="editable-textarea"
-                  value={proposal.summary}
-                  onChange={(e) =>
-                    updateActiveProposal((prev) => ({ ...prev, summary: e.target.value }))
-                  }
-                />
+                {isClientView ? (
+                  <p className="static-prose">{proposal.summary}</p>
+                ) : (
+                  <AutoTextarea
+                    className="editable-textarea"
+                    value={proposal.summary}
+                    onChange={(e) =>
+                      updateActiveProposal((prev) => ({ ...prev, summary: e.target.value }))
+                    }
+                    aria-label="Понимание задачи и решение"
+                  />
+                )}
               </div>
 
-              {/* Интерактивная таблица сметы */}
+              {/* Главный визуальный акцент: Структура бюджета (Bar-grow) + Интерактивная смета */}
               <div className="doc-section">
                 <div className="doc-section-head">
-                  <h3>Этапы работ и смета</h3>
-                  <button
-                    type="button"
-                    className="btn-secondary btn-left no-print"
-                    onClick={handleAddStage}
-                  >
-                    + Добавить этап
-                  </button>
+                  <div>
+                    <h3>Структура бюджета и этапы работ</h3>
+                    <p className="section-hint no-print">
+                      Переключайте этапы тумблером — итоговая стоимость и сроки пересчитаются мгновенно
+                    </p>
+                  </div>
+                  {!isClientView && (
+                    <button
+                      type="button"
+                      className="btn-secondary btn-left no-print"
+                      onClick={handleAddStage}
+                    >
+                      <IconPlus size={14} />
+                      <span>Добавить этап</span>
+                    </button>
+                  )}
                 </div>
 
-                <div className="table-wrap">
-                  <table className="stages-table">
-                    <thead>
-                      <tr>
-                        <th className="col-num">#</th>
-                        <th>Этап и результат</th>
-                        <th className="col-hours align-right">Часы</th>
-                        <th className="col-price align-right">Стоимость</th>
-                        <th className="col-del no-print" aria-label="Удалить" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {proposal.stages.map((stage, idx) => (
-                        <tr key={stage.id} className="stage-row">
-                          <td className="col-num">{idx + 1}</td>
-                          <td>
-                            <AutoTextarea
-                              className="cell-input bold"
-                              value={stage.title}
-                              onChange={(e) =>
-                                handleStageChange(stage.id, "title", e.target.value)
-                              }
+                {/* Визуальная шкала распределения бюджета */}
+                {activeStagesWithColor.length > 0 && totals.subtotalPrice > 0 && (
+                  <div className="budget-visual">
+                    <div className="budget-bar" role="img" aria-label="Распределение бюджета по этапам">
+                      {activeStagesWithColor.map((s) => {
+                        const pct = Math.max(
+                          2,
+                          Math.round((Number(s.price) / totals.subtotalPrice) * 100)
+                        );
+                        const isDimmed = hoveredStageId && hoveredStageId !== s.id;
+                        const isHighlighted = hoveredStageId === s.id;
+                        return (
+                          <div
+                            key={s.id}
+                            className={`budget-segment ${isDimmed ? "dimmed" : ""} ${
+                              isHighlighted ? "highlighted" : ""
+                            }`}
+                            style={{
+                              flexGrow: Number(s.price),
+                              backgroundColor: s.color,
+                            }}
+                            title={`${s.title}: ${pct}% (${formatMoney(s.price, proposal.currency)})`}
+                            onMouseEnter={() => setHoveredStageId(s.id)}
+                            onMouseLeave={() => setHoveredStageId(null)}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    <div className="budget-legend">
+                      {activeStagesWithColor.map((s) => {
+                        const pct = Math.round((Number(s.price) / totals.subtotalPrice) * 100);
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            className={`legend-chip ${hoveredStageId === s.id ? "active" : ""}`}
+                            onMouseEnter={() => setHoveredStageId(s.id)}
+                            onMouseLeave={() => setHoveredStageId(null)}
+                            onClick={() => handleToggleStageIncluded(s.id)}
+                          >
+                            <span
+                              className="legend-dot"
+                              style={{ backgroundColor: s.color }}
+                              aria-hidden="true"
                             />
-                            <AutoTextarea
-                              className="cell-input muted"
-                              value={stage.description}
-                              onChange={(e) =>
-                                handleStageChange(stage.id, "description", e.target.value)
-                              }
-                            />
-                          </td>
-                          <td className="col-hours">
-                            <input
-                              type="number"
-                              min="0"
-                              step="1"
-                              className="cell-input num"
-                              value={stage.hours}
-                              onChange={(e) =>
-                                handleStageChange(stage.id, "hours", e.target.value)
-                              }
-                            />
-                          </td>
-                          <td className="col-price">
-                            <input
-                              type="number"
-                              min="0"
-                              step="100"
-                              className="cell-input num"
-                              value={stage.price}
-                              onChange={(e) =>
-                                handleStageChange(stage.id, "price", e.target.value)
-                              }
-                            />
-                          </td>
-                          <td className="col-del no-print">
+                            <span className="legend-name">{s.title}</span>
+                            <span className="legend-pct mono">{pct}%</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Смета этапов (десктопная таблица / мобильные карточки через CSS) */}
+                <div className="stages-container">
+                  <div className="stages-head">
+                    <div className="sh-toggle">В смете</div>
+                    <div className="sh-main">Этап и результат</div>
+                    <div className="sh-hours">Часы</div>
+                    <div className="sh-price">Стоимость</div>
+                    {!isClientView && <div className="sh-del no-print" />}
+                  </div>
+
+                  <div className="stages-body">
+                    {proposal.stages.map((stage, idx) => {
+                      const included = stage.included !== false;
+                      const stageColor = STAGE_COLORS[idx % STAGE_COLORS.length];
+                      const isRowHovered = hoveredStageId === stage.id;
+
+                      return (
+                        <div
+                          key={stage.id}
+                          className={`stage-item stagger-item ${!included ? "is-optional" : ""} ${
+                            isRowHovered ? "is-highlighted" : ""
+                          }`}
+                          style={{
+                            "--stagger-delay": `${Math.min(idx * 45, 320)}ms`,
+                            "--stage-color": stageColor,
+                          }}
+                          onMouseEnter={() => setHoveredStageId(stage.id)}
+                          onMouseLeave={() => setHoveredStageId(null)}
+                        >
+                          <div className="sc-toggle">
                             <button
                               type="button"
-                              className="btn-del-row"
-                              title="Удалить этап"
-                              onClick={() => handleDeleteStage(stage.id)}
+                              role="switch"
+                              aria-checked={included}
+                              aria-label={
+                                included
+                                  ? `Исключить этап «${stage.title}» в опции`
+                                  : `Включить опцию «${stage.title}» в смету`
+                              }
+                              className={`stage-switch ${included ? "on" : "off"}`}
+                              onClick={() => handleToggleStageIncluded(stage.id)}
                             >
-                              ×
+                              <span className="stage-switch-knob" />
                             </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="table-footer-row">
-                        <td colSpan={2}>Итого по смете</td>
-                        <td className="align-right">{totals.totalHours} ч</td>
-                        <td className="align-right">
-                          {formatMoney(totals.totalPrice, proposal.currency)}
-                        </td>
-                        <td className="col-del no-print" />
-                      </tr>
-                    </tfoot>
-                  </table>
+                            <span className="stage-num mono">
+                              {String(idx + 1).padStart(2, "0")}
+                            </span>
+                          </div>
+
+                          <div className="sc-main">
+                            <div className="stage-title-wrap">
+                              {isClientView ? (
+                                <div className="stage-static-title">{stage.title}</div>
+                              ) : (
+                                <AutoTextarea
+                                  className="cell-input bold"
+                                  value={stage.title}
+                                  onChange={(e) =>
+                                    handleStageChange(stage.id, "title", e.target.value)
+                                  }
+                                  aria-label={`Название этапа ${idx + 1}`}
+                                />
+                              )}
+                              {!included && <span className="optional-badge">Опция</span>}
+                            </div>
+
+                            {isClientView ? (
+                              <div className="stage-static-desc">{stage.description}</div>
+                            ) : (
+                              <AutoTextarea
+                                className="cell-input muted"
+                                value={stage.description}
+                                onChange={(e) =>
+                                  handleStageChange(stage.id, "description", e.target.value)
+                                }
+                                aria-label={`Описание этапа ${idx + 1}`}
+                              />
+                            )}
+                          </div>
+
+                          <div className="sc-hours">
+                            <span className="mobile-field-label">Часы</span>
+                            {isClientView ? (
+                              <span className="stage-static-num mono">{stage.hours}&nbsp;ч</span>
+                            ) : (
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
+                                className="cell-input num mono"
+                                value={stage.hours}
+                                onChange={(e) =>
+                                  handleStageChange(stage.id, "hours", e.target.value)
+                                }
+                                aria-label={`Часы этапа ${idx + 1}`}
+                              />
+                            )}
+                          </div>
+
+                          <div className="sc-price">
+                            <span className="mobile-field-label">Стоимость</span>
+                            {isClientView ? (
+                              <span className="stage-static-num mono">
+                                {formatMoney(stage.price, proposal.currency)}
+                              </span>
+                            ) : (
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="100"
+                                className="cell-input num mono"
+                                value={stage.price}
+                                onChange={(e) =>
+                                  handleStageChange(stage.id, "price", e.target.value)
+                                }
+                                aria-label={`Стоимость этапа ${idx + 1}`}
+                              />
+                            )}
+                          </div>
+
+                          {!isClientView && (
+                            <div className="sc-del no-print">
+                              <button
+                                type="button"
+                                className="btn-del-row"
+                                aria-label={`Удалить этап «${stage.title}»`}
+                                onClick={() => handleDeleteStage(stage.id)}
+                              >
+                                <IconClose size={14} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Финансовый подвал: Скидка, Налог и Итог */}
+                  <div className="stages-footer">
+                    {!isClientView && (
+                      <div className="adjustments-bar no-print">
+                        <div className="adj-group">
+                          <label htmlFor="discount-input">Скидка, %</label>
+                          <input
+                            id="discount-input"
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            max="100"
+                            className="adj-input mono"
+                            value={proposal.discountPercent || 0}
+                            onChange={(e) =>
+                              updateActiveProposal((prev) => ({
+                                ...prev,
+                                discountPercent: Math.min(
+                                  100,
+                                  Math.max(0, Number(e.target.value) || 0)
+                                ),
+                              }))
+                            }
+                          />
+                        </div>
+
+                        <div className="adj-group">
+                          <span className="adj-label">Налог:</span>
+                          <div className="tax-pills" role="group" aria-label="Ставка налога">
+                            {TAX_PRESETS.map((tp) => (
+                              <button
+                                key={tp.value}
+                                type="button"
+                                className={`tax-pill ${
+                                  Number(proposal.taxPercent || 0) === tp.value ? "active" : ""
+                                }`}
+                                onClick={() =>
+                                  updateActiveProposal((prev) => ({
+                                    ...prev,
+                                    taxPercent: tp.value,
+                                  }))
+                                }
+                              >
+                                {tp.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="totals-breakdown">
+                      {(totals.discountAmount > 0 || totals.taxAmount > 0) && (
+                        <>
+                          <div className="totals-line muted">
+                            <span>Сумма выбранных этапов</span>
+                            <span className="mono">
+                              {formatMoney(totals.subtotalPrice, proposal.currency)}
+                            </span>
+                          </div>
+                          {totals.discountAmount > 0 && (
+                            <div className="totals-line discount">
+                              <span>Скидка ({totals.discountPercent}%)</span>
+                              <span className="mono">
+                                −{formatMoney(totals.discountAmount, proposal.currency)}
+                              </span>
+                            </div>
+                          )}
+                          {totals.taxAmount > 0 && (
+                            <div className="totals-line muted">
+                              <span>Налог (+{totals.taxPercent}%)</span>
+                              <span className="mono">
+                                +{formatMoney(totals.taxAmount, proposal.currency)}
+                              </span>
+                            </div>
+                          )}
+                        </>
+                      )}
+
+                      <div className="totals-line grand">
+                        <span>Итого по смете ({totals.totalHours}&nbsp;ч)</span>
+                        <span className="mono">
+                          {formatMoney(animatedPrice, proposal.currency)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -706,11 +1197,16 @@ export default function OfferCraftApp() {
               {proposal.techStack?.length > 0 && (
                 <div className="doc-section">
                   <div className="doc-section-head">
-                    <h3>Рекомендуемый стек</h3>
+                    <h3>Рекомендуемый технологический стек</h3>
                   </div>
                   <div className="tags-list">
                     {proposal.techStack.map((tech, i) => (
-                      <span key={`${tech}-${i}`} className="tech-tag">
+                      <span
+                        key={`${tech}-${i}`}
+                        className="tech-tag stagger-item"
+                        style={{ "--stagger-delay": `${Math.min(i * 35, 240)}ms` }}
+                        translate="no"
+                      >
                         {tech}
                       </span>
                     ))}
@@ -722,59 +1218,76 @@ export default function OfferCraftApp() {
               <div className="doc-section">
                 <div className="terms-grid">
                   <div className="term-box">
-                    <h4>Условия оплаты</h4>
-                    <AutoTextarea
-                      className="editable-textarea"
-                      value={proposal.paymentTerms}
-                      onChange={(e) =>
-                        updateActiveProposal((prev) => ({
-                          ...prev,
-                          paymentTerms: e.target.value,
-                        }))
-                      }
-                    />
+                    <h4>Порядок оплаты</h4>
+                    {isClientView ? (
+                      <p className="static-prose">{proposal.paymentTerms}</p>
+                    ) : (
+                      <AutoTextarea
+                        className="editable-textarea"
+                        value={proposal.paymentTerms}
+                        onChange={(e) =>
+                          updateActiveProposal((prev) => ({
+                            ...prev,
+                            paymentTerms: e.target.value,
+                          }))
+                        }
+                        aria-label="Порядок оплаты"
+                      />
+                    )}
                   </div>
+
                   <div className="term-box">
-                    <h4>Гарантии и поддержка</h4>
-                    <AutoTextarea
-                      className="editable-textarea"
-                      value={proposal.guarantees}
-                      onChange={(e) =>
-                        updateActiveProposal((prev) => ({
-                          ...prev,
-                          guarantees: e.target.value,
-                        }))
-                      }
-                    />
+                    <h4>Гарантии и передача</h4>
+                    {isClientView ? (
+                      <p className="static-prose">{proposal.guarantees}</p>
+                    ) : (
+                      <AutoTextarea
+                        className="editable-textarea"
+                        value={proposal.guarantees}
+                        onChange={(e) =>
+                          updateActiveProposal((prev) => ({
+                            ...prev,
+                            guarantees: e.target.value,
+                          }))
+                        }
+                        aria-label="Гарантии и передача"
+                      />
+                    )}
                   </div>
                 </div>
               </div>
 
-              {/* Сопроводительное сообщение для отправки */}
-              <div className="doc-section no-print" style={{ marginBottom: 0 }}>
-                <div className="message-box">
-                  <div className="doc-section-head">
-                    <h3>Готовое сообщение для отправки клиенту</h3>
-                    <button
-                      type="button"
-                      className="btn-secondary btn-left"
-                      onClick={handleCopyClientMessage}
-                    >
-                      📋 Скопировать сообщение
-                    </button>
+              {/* Сопроводительное сообщение (только в режиме редактора) */}
+              {!isClientView && (
+                <div className="doc-section no-print" style={{ marginBottom: 0 }}>
+                  <div className="message-box">
+                    <div className="doc-section-head">
+                      <h3>Сопроводительное сообщение для мессенджера</h3>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-left"
+                        onClick={handleCopyClientMessage}
+                      >
+                        {copiedTarget === "msg" ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                        <span>
+                          {copiedTarget === "msg" ? "Скопировано" : "Скопировать сообщение"}
+                        </span>
+                      </button>
+                    </div>
+                    <AutoTextarea
+                      className="editable-textarea"
+                      value={proposal.clientMessage}
+                      onChange={(e) =>
+                        updateActiveProposal((prev) => ({
+                          ...prev,
+                          clientMessage: e.target.value,
+                        }))
+                      }
+                      aria-label="Сопроводительное сообщение для клиента"
+                    />
                   </div>
-                  <AutoTextarea
-                    className="editable-textarea"
-                    value={proposal.clientMessage}
-                    onChange={(e) =>
-                      updateActiveProposal((prev) => ({
-                        ...prev,
-                        clientMessage: e.target.value,
-                      }))
-                    }
-                  />
                 </div>
-              </div>
+              )}
             </article>
           </section>
         )}
@@ -782,68 +1295,78 @@ export default function OfferCraftApp() {
 
       {/* Выдвижной ящик истории */}
       {historyOpen && (
-        <div className="drawer-backdrop no-print" onClick={() => setHistoryOpen(false)}>
-          <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="drawer-backdrop no-print"
+          onClick={() => {
+            setHistoryOpen(false);
+            setConfirmClear(false);
+          }}
+        >
+          <aside
+            className="drawer-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="История коммерческих предложений"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="drawer-head">
               <h3>История КП ({history.length})</h3>
               <div className="doc-toolbar-group">
                 {history.length > 0 && (
                   <button type="button" className="btn-text-danger" onClick={handleClearHistory}>
-                    Очистить
+                    {confirmClear ? "Точно очистить?" : "Очистить всё"}
                   </button>
                 )}
                 <button
                   type="button"
                   className="btn-del-row"
                   aria-label="Закрыть историю"
-                  onClick={() => setHistoryOpen(false)}
+                  onClick={() => {
+                    setHistoryOpen(false);
+                    setConfirmClear(false);
+                  }}
                 >
-                  ×
+                  <IconClose size={16} />
                 </button>
               </div>
             </div>
 
             {history.length === 0 ? (
               <p className="empty-muted">
-                Здесь будут сохраняться ваши сгенерированные предложения (локально в браузере).
+                Сгенерированные предложения автоматически сохраняются здесь в вашем браузере.
               </p>
             ) : (
               <div className="history-list">
                 {history.map((item) => {
-                  const itemTotals = calculateTotals(item.stages);
+                  const itemTotals = calculateTotals(item.stages, {
+                    discountPercent: item.discountPercent,
+                    taxPercent: item.taxPercent,
+                  });
+                  const isActive = proposal?.id === item.id;
                   return (
-                    <div
-                      key={item.id}
-                      role="button"
-                      tabIndex={0}
-                      className={`history-item ${proposal?.id === item.id ? "active" : ""}`}
-                      onClick={() => {
-                        setProposal(item);
-                        setBriefCollapsed(true);
-                        setHistoryOpen(false);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
+                    <div key={item.id} className={`history-item ${isActive ? "active" : ""}`}>
+                      <button
+                        type="button"
+                        className="history-select-btn"
+                        onClick={() => {
                           setProposal(item);
                           setBriefCollapsed(true);
                           setHistoryOpen(false);
-                        }
-                      }}
-                    >
-                      <div className="history-info">
+                        }}
+                      >
                         <div className="history-title">{item.title}</div>
-                        <div className="history-meta">
+                        <div className="history-meta mono">
                           {item.createdDate} · {formatMoney(itemTotals.totalPrice, item.currency)} ·{" "}
-                          {itemTotals.totalHours} ч
+                          {itemTotals.totalHours}&nbsp;ч
                         </div>
-                      </div>
+                      </button>
                       <button
                         type="button"
                         className="btn-del-row"
-                        title="Удалить из истории"
-                        onClick={(e) => handleDeleteHistoryItem(e, item.id)}
+                        aria-label={`Удалить «${item.title}» из истории`}
+                        onClick={() => handleDeleteHistoryItem(item.id)}
                       >
-                        ×
+                        <IconClose size={14} />
                       </button>
                     </div>
                   );
@@ -854,7 +1377,9 @@ export default function OfferCraftApp() {
         </div>
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      <div aria-live="polite" aria-atomic="true">
+        {toast && <div className="toast">{toast}</div>}
+      </div>
     </>
   );
 }

@@ -1,16 +1,31 @@
-import { Inter } from "next/font/google";
+import { Manrope, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
+const manrope = Manrope({
   subsets: ["latin", "cyrillic"],
-  weight: ["400", "500", "600", "700"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-sans",
   display: "swap",
 });
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin", "cyrillic"],
+  weight: ["500", "600"],
+  variable: "--font-mono",
+  display: "swap",
+});
+
+export const viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F2F4F3" },
+    { media: "(prefers-color-scheme: dark)", color: "#0C0F11" },
+  ],
+};
 
 export const metadata = {
   title: "OfferCraft — AI-генератор коммерческих предложений и смет онлайн",
   description:
-    "Создавайте профессиональные коммерческие предложения (КП) и сметы на разработку сайтов, ботов и веб-приложений за 10 секунд. Автоматический расчёт часов, стоимости, сроков и экспорт в PDF.",
+    "Создавайте профессиональные коммерческие предложения (КП) и интерактивные сметы на разработку сайтов, ботов и веб-приложений за 10 секунд. Расчёт часов, опций, налогов и экспорт в PDF.",
   keywords: [
     "генератор коммерческих предложений",
     "составить КП онлайн",
@@ -20,9 +35,9 @@ export const metadata = {
     "OfferCraft",
   ],
   openGraph: {
-    title: "OfferCraft — Генератор коммерческих предложений и смет",
+    title: "OfferCraft — Интерактивные коммерческие предложения и сметы",
     description:
-      "Опишите задачу клиента — получите готовую смету с этапами, часами, стоимостью и экспортом в PDF.",
+      "Опишите задачу клиента — получите интерактивную смету с этапами, опциями, шкалой бюджета и экспортом в PDF.",
     type: "website",
     locale: "ru_RU",
   },
@@ -30,8 +45,8 @@ export const metadata = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="ru" suppressHydrationWarning>
-      <body className={inter.className}>{children}</body>
+    <html lang="ru" className={`${manrope.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+      <body>{children}</body>
     </html>
   );
 }

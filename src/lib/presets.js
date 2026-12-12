@@ -19,10 +19,27 @@ export const TONES = [
   { value: "premium", label: "Премиальный / агентский" },
 ];
 
+export const TAX_PRESETS = [
+  { value: 0, label: "Без налога (0%)" },
+  { value: 6, label: "ИП / СМЗ (+6%)" },
+  { value: 20, label: "НДС (+20%)" },
+];
+
+export const STAGE_COLORS = [
+  "#0B7A6E",
+  "#2563EB",
+  "#D97706",
+  "#7C3AED",
+  "#059669",
+  "#DB2777",
+  "#475569",
+];
+
 export const PRESETS = [
   {
     id: "landing",
-    label: "Лендинг для студии",
+    label: "Лендинг для архбюро",
+    clientName: "Архитектурное бюро Forma",
     projectType: "Лендинг / промо-сайт",
     currency: "RUB",
     hourlyRate: 2500,
@@ -31,7 +48,8 @@ export const PRESETS = [
   },
   {
     id: "shop",
-    label: "Интернет-магазин",
+    label: "Магазин керамики",
+    clientName: "Мастерская Clay & Home",
     projectType: "Интернет-магазин",
     currency: "RUB",
     hourlyRate: 3000,
@@ -40,7 +58,8 @@ export const PRESETS = [
   },
   {
     id: "ai-bot",
-    label: "AI-бот + автоматизация",
+    label: "AI-бот для школы",
+    clientName: "Онлайн-школа EdSpark",
     projectType: "Telegram-бот / AI-автоматизация",
     currency: "USD",
     hourlyRate: 40,
@@ -56,19 +75,19 @@ export function getCurrencySymbol(code) {
 
 export function formatMoney(amount, currencyCode = "RUB") {
   const safeAmount = Number.isFinite(Number(amount)) ? Math.max(0, Math.round(Number(amount))) : 0;
-  const formatted = safeAmount.toLocaleString("ru-RU");
+  const formatted = new Intl.NumberFormat("ru-RU").format(safeAmount);
   const symbol = getCurrencySymbol(currencyCode);
-  return currencyCode === "RUB" ? `${formatted} ${symbol}` : `${symbol}${formatted}`;
+  return currencyCode === "RUB" ? `${formatted}\u00A0${symbol}` : `${symbol}${formatted}`;
 }
 
 export function formatDateRu(dateInput) {
   const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("ru-RU", {
+  return new Intl.DateTimeFormat("ru-RU", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
-  });
+  }).format(d);
 }
 
 export function addDays(dateInput, days) {
@@ -84,43 +103,125 @@ export function generateProposalNumber(existingCount = 0) {
   return `КП-${year}-${seq}`;
 }
 
-export function calculateTotals(stages = []) {
+/**
+ * Мягкая миграция старых КП из localStorage к формату v2
+ */
+export function normalizeProposal(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const stages = Array.isArray(raw.stages)
+    ? raw.stages.map((s, idx) => ({
+        id: s?.id || `stage-migrated-${idx}`,
+        title: String(s?.title || `Этап ${idx + 1}`),
+        description: String(s?.description || ""),
+        hours: Math.max(0, Number(s?.hours) || 0),
+        price: Math.max(0, Math.round(Number(s?.price) || 0)),
+        included: s?.included !== false,
+      }))
+    : [];
+
+  return {
+    ...raw,
+    clientName: String(raw.clientName || ""),
+    senderName: String(raw.senderName || ""),
+    discountPercent: Math.min(100, Math.max(0, Number(raw.discountPercent) || 0)),
+    taxPercent: Math.min(100, Math.max(0, Number(raw.taxPercent) || 0)),
+    stages,
+  };
+}
+
+export function calculateTotals(stages = [], options = {}) {
+  const discountPercent = Math.min(100, Math.max(0, Number(options.discountPercent) || 0));
+  const taxPercent = Math.min(100, Math.max(0, Number(options.taxPercent) || 0));
+
   let totalHours = 0;
-  let totalPrice = 0;
+  let subtotalPrice = 0;
+  let optionalPrice = 0;
+  let optionalCount = 0;
 
   for (const stage of stages) {
-    const h = Number(stage.hours);
-    const p = Number(stage.price);
-    if (Number.isFinite(h) && h > 0) totalHours += h;
-    if (Number.isFinite(p) && p > 0) totalPrice += p;
+    const h = Number(stage?.hours);
+    const p = Number(stage?.price);
+    const safeH = Number.isFinite(h) && h > 0 ? h : 0;
+    const safeP = Number.isFinite(p) && p > 0 ? p : 0;
+
+    if (stage?.included === false) {
+      optionalCount += 1;
+      optionalPrice += safeP;
+    } else {
+      totalHours += safeH;
+      subtotalPrice += safeP;
+    }
   }
 
-  // Рабочий день = 6 эффективных продуктовых часов (учёт коммуникаций и ревью)
-  const workingDays = Math.max(1, Math.ceil(totalHours / 6));
+  const roundedSubtotal = Math.round(subtotalPrice);
+  const discountAmount = Math.round(roundedSubtotal * (discountPercent / 100));
+  const afterDiscount = Math.max(0, roundedSubtotal - discountAmount);
+  const taxAmount = Math.round(afterDiscount * (taxPercent / 100));
+  const totalPrice = afterDiscount + taxAmount;
+
+  // Рабочий день = 6 продуктовых часов (если выбрано хотя бы > 0 часов)
+  const workingDays = totalHours > 0 ? Math.max(1, Math.ceil(totalHours / 6)) : 0;
 
   return {
     totalHours: Math.round(totalHours * 10) / 10,
-    totalPrice: Math.round(totalPrice),
+    subtotalPrice: roundedSubtotal,
+    discountPercent,
+    discountAmount,
+    taxPercent,
+    taxAmount,
+    totalPrice,
     workingDays,
+    optionalCount,
+    optionalPrice: Math.round(optionalPrice),
   };
 }
 
 export function proposalToMarkdown(proposal) {
-  const { totalHours, totalPrice, workingDays } = calculateTotals(proposal.stages);
+  const totals = calculateTotals(proposal.stages, {
+    discountPercent: proposal.discountPercent,
+    taxPercent: proposal.taxPercent,
+  });
   const currency = proposal.currency || "RUB";
 
-  const stagesMd = (proposal.stages || [])
+  const activeStages = (proposal.stages || []).filter((s) => s.included !== false);
+  const optionalStages = (proposal.stages || []).filter((s) => s.included === false);
+
+  const stagesMd = activeStages
     .map(
       (s, i) =>
         `${i + 1}. **${s.title}** — ${s.hours} ч · ${formatMoney(s.price, currency)}\n   ${s.description}`
     )
     .join("\n\n");
 
+  const optionalMd =
+    optionalStages.length > 0
+      ? "\n### Дополнительные опции (по желанию)\n" +
+        optionalStages
+          .map((s) => `- **${s.title}** — ${s.hours} ч · ${formatMoney(s.price, currency)} (${s.description})`)
+          .join("\n") +
+        "\n"
+      : null;
+
   const stackMd = (proposal.techStack || []).join(", ");
+
+  const financeLines = [];
+  if (totals.discountAmount > 0 || totals.taxAmount > 0) {
+    financeLines.push(`- Подытог: ${formatMoney(totals.subtotalPrice, currency)}`);
+    if (totals.discountAmount > 0) {
+      financeLines.push(`- Скидка (${totals.discountPercent}%): −${formatMoney(totals.discountAmount, currency)}`);
+    }
+    if (totals.taxAmount > 0) {
+      financeLines.push(`- Налог (+${totals.taxPercent}%): +${formatMoney(totals.taxAmount, currency)}`);
+    }
+  }
+  financeLines.push(
+    `**Итого к оплате:** ${formatMoney(totals.totalPrice, currency)} · ${totals.totalHours} ч · ~${totals.workingDays} раб. дн.`
+  );
 
   return [
     `# ${proposal.title}`,
     `**Номер:** ${proposal.proposalNumber} | **Дата:** ${proposal.createdDate} | **Действительно до:** ${proposal.validUntil}`,
+    proposal.clientName ? `**Заказчик:** ${proposal.clientName}` : null,
     proposal.senderName ? `**Исполнитель:** ${proposal.senderName}` : null,
     "",
     `## Понимание задачи и решение`,
@@ -128,8 +229,9 @@ export function proposalToMarkdown(proposal) {
     "",
     `## Этапы работ и смета`,
     stagesMd,
+    optionalMd,
     "",
-    `**Итого:** ${formatMoney(totalPrice, currency)} · ${totalHours} ч · ориентировочно ${workingDays} раб. дн.`,
+    ...financeLines,
     "",
     stackMd ? `## Рекомендуемый стек\n${stackMd}\n` : null,
     `## Условия оплаты и гарантии`,
